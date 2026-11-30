@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- sweep wedge -->
+    <path android:pathData="M54,54 L54,24 A30,30 0 0,1 80,39 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="54" android:startY="54" android:endX="72" android:endY="26">
+                <item android:offset="0" android:color="#0022D3EE"/>
+                <item android:offset="1" android:color="#B322D3EE"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- rings -->
+    <path android:pathData="M54,24a30,30 0,1 1,-0.01 0" android:strokeColor="#FF22D3EE" android:strokeWidth="3" android:fillColor="#00000000"/>
+    <path android:pathData="M54,36a18,18 0,1 1,-0.01 0" android:strokeColor="#9922D3EE" android:strokeWidth="2.4" android:fillColor="#00000000"/>
+    <!-- sweep line -->
+    <path android:pathData="M54,54 L80,39" android:strokeColor="#FFFFFFFF" android:strokeWidth="3" android:strokeLineCap="round"/>
+    <!-- center + blips -->
+    <path android:pathData="M54,50a4,4 0,1 1,-0.01 0" android:fillColor="#FFFFFFFF"/>
+    <path android:pathData="M70,33a3.4,3.4 0,1 1,-0.01 0" android:fillColor="#FFFFB020"/>
+    <path android:pathData="M40,64a2.8,2.8 0,1 1,-0.01 0" android:fillColor="#FFB388FF"/>
+    <path android:pathData="M66,68a2.4,2.4 0,1 1,-0.01 0" android:fillColor="#FF34D399"/>
+</vector>

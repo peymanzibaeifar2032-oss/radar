@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">RADAR</string>
+    <string name="widget_title">الان چی کار کنم؟</string>
+    <string name="widget_capture">ثبت سریع</string>
+    <string name="widget_voice">ثبت با صدا</string>
+    <string name="widget_desc">مهم‌ترین کارهای الان و دکمهٔ ثبت سریع</string>
+    <string name="widget_empty">کار بازی نداری. از «ثبت سریع» یک کار اضافه کن.</string>
+</resources>

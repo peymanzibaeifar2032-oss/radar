@@ -1,0 +1,16 @@
+.gradle/
+build/
+local.properties
+*.jks
+*.keystore
+keystore.properties
+/captures
+.kotlin/
+*.apk
+*.aab
+*.env
+.env*
+*.p12
+*.pem
+signing.properties
+PROGRESS.md

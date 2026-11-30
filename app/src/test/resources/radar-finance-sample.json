@@ -1,0 +1,19 @@
+{
+  "format": "radar-finance-export",
+  "version": 1,
+  "source": "kasbokarapp",
+  "currency": "toman",
+  "generatedAt": "2026-11-29T08:30:00.000Z",
+  "range": { "from": null, "to": null },
+  "count": 6,
+  "totals": { "incomeToman": 6300000, "expenseToman": 9850000 },
+  "truncated": false,
+  "entries": [
+    { "id": "kbk:exp:sample-e1", "date": "2026-10-23", "jalali": "1405-08-01", "datePrecision": "month", "amountToman": 8000000, "type": "expense", "category": "کرایه سالن" },
+    { "id": "kbk:exp:sample-e2", "date": "2026-10-23", "jalali": "1405-08-01", "datePrecision": "month", "amountToman": 1850000, "type": "expense", "category": "مواد مصرفی" },
+    { "id": "kbk:pay:sample-p1", "date": "2026-11-02", "jalali": "1405-08-11", "datePrecision": "day", "amountToman": 1000000, "type": "income", "category": "بیعانه تاتو" },
+    { "id": "kbk:pay:sample-p2", "date": "2026-11-09", "jalali": "1405-08-18", "datePrecision": "day", "amountToman": 2500000, "type": "income", "category": "واریز تاتو" },
+    { "id": "kbk:pay:sample-p3", "date": "2026-11-21", "jalali": "1405-08-30", "datePrecision": "day", "amountToman": 800000, "type": "income", "category": "بیعانه تاتو" },
+    { "id": "kbk:pay:sample-p4", "date": "2026-11-28", "jalali": "1405-09-07", "datePrecision": "day", "amountToman": 2000000, "type": "income", "category": "واریز تاتو" }
+  ]
+}
