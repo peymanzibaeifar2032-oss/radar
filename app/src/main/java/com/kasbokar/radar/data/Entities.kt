@@ -291,7 +291,7 @@ object FindingStatus { const val NEW = "NEW"; const val TASKED = "TASKED"; const
 
 /** One research run, linked to a project (projectId) and optionally to one task. Deleting it never touches projects or tasks. */
 @Serializable
-@Entity(tableName = "radar_research", indices = [Index("projectId"), Index("createdAt")])
+@Entity(tableName = "radar_research", indices = [Index("projectId"), Index("createdAt"), Index("syncId")])
 data class ResearchRun(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val projectId: Long? = null,
@@ -318,6 +318,9 @@ data class ResearchRun(
     val followUpsJson: String = "[]",
     /** 1.6.0: weekly refresh of this topic. */
     val followed: Boolean = false,
+    /** 1.6.1: stable id for Google-account sync across devices. */
+    val syncId: String = "",
+    val syncUpdatedAt: Long = 0,
 )
 
 @Serializable

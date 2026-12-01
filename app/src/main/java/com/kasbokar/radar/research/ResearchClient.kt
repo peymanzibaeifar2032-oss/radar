@@ -41,6 +41,8 @@ interface ResearchClient {
     suspend fun status(server: String, token: String?): RResult<RStatus>
     suspend fun run(server: String, token: String, request: RRequest): RResult<RResponse>
     suspend fun followup(server: String, token: String, request: RFollowupRequest): RResult<RFollowupResponse>
+    suspend fun syncGet(server: String, token: String): RResult<RSyncList>
+    suspend fun syncPush(server: String, token: String, request: RSyncPush): RResult<RSyncPushResult>
 }
 
 class HttpResearchClient(private val connectTimeoutMs: Int = 15_000, private val readTimeoutMs: Int = 120_000) : ResearchClient {
@@ -67,9 +69,31 @@ class HttpResearchClient(private val connectTimeoutMs: Int = 15_000, private val
             }.getOrElse { RResult.Fail(RFail.BAD_RESPONSE, failText(RFail.BAD_RESPONSE)) }
         }
 
-    private suspend fun exchange(server: String, method: String, token: String?, body: String?): RResult<Pair<Int, String>> = withContext(Dispatchers.IO) {
+    override suspend fun syncGet(server: String, token: String): RResult<RSyncList> =
+        when (val r = exchange(server, "GET", token, null, "/api/radar-research/sync")) {
+            is RResult.Fail -> r
+            is RResult.Ok -> {
+                val (code, body) = r.value
+                val parsed = runCatching { ResearchJson.decodeFromString(RSyncList.serializer(), body) }.getOrNull()
+                if (code == 403 || parsed?.error == "need_google") RResult.Fail(RFail.NEEDS_SETUP, parsed?.message ?: "برای همگام‌سازی با گوگل وارد شو")
+                else if (code in 200..299 && parsed != null) RResult.Ok(parsed)
+                else RResult.Fail(RFail.SERVER, parsed?.message ?: "همگام‌سازی انجام نشد.")
+            }
+        }
+    override suspend fun syncPush(server: String, token: String, request: RSyncPush): RResult<RSyncPushResult> =
+        when (val r = exchange(server, "POST", token, ResearchJson.encodeToString(RSyncPush.serializer(), request), "/api/radar-research/sync")) {
+            is RResult.Fail -> r
+            is RResult.Ok -> {
+                val (code, body) = r.value
+                val parsed = runCatching { ResearchJson.decodeFromString(RSyncPushResult.serializer(), body) }.getOrNull()
+                if (code == 403 || parsed?.error == "need_google") RResult.Fail(RFail.NEEDS_SETUP, parsed?.message ?: "برای همگام‌سازی با گوگل وارد شو")
+                else if (code in 200..299 && parsed != null) RResult.Ok(parsed)
+                else RResult.Fail(RFail.SERVER, parsed?.message ?: "همگام‌سازی انجام نشد.")
+            }
+        }
+    private suspend fun exchange(server: String, method: String, token: String?, body: String?, path: String = "/api/radar-research"): RResult<Pair<Int, String>> = withContext(Dispatchers.IO) {
         val base = ResearchUrls.safeServer(server) ?: return@withContext RResult.Fail(RFail.NEEDS_SETUP, "آدرس سرور باید با https شروع شود.")
-        val conn = (URL("$base/api/radar-research").openConnection() as? HttpsURLConnection)
+        val conn = (URL("$base$path").openConnection() as? HttpsURLConnection)
             ?: return@withContext RResult.Fail(RFail.NEEDS_SETUP, "فقط اتصال امن https مجاز است.")
         suspendCancellableCoroutine<RResult<Pair<Int, String>>> { cont ->
             cont.invokeOnCancellation { runCatching { conn.disconnect() } }

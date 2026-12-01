@@ -159,4 +159,49 @@ data class RFollowupResponse(
 )
 
 @Serializable
-data class RStatus(val v: Int = 1, val configured: Boolean = false, val analysis: Boolean = false, val search: String? = null, val paired: Boolean = false, val remainingToday: RRemaining? = null)
+data class RStatus(val v: Int = 1, val configured: Boolean = false, val analysis: Boolean = false, val search: String? = null, val paired: Boolean = false, val sync: Boolean = false, val remainingToday: RRemaining? = null)
+
+
+@Serializable
+data class RSyncSource(val url: String = "", val title: String = "", val snippet: String = "", val takeaway: String = "", val sourceType: String = "", val why: String = "", val ref: String = "", val category: String = "")
+
+@Serializable
+data class RSyncFinding(val category: String = "", val title: String = "", val detail: String = "", val action: String = "")
+
+@Serializable
+data class RSyncQa(val question: String = "", val answer: String = "", val suggestions: List<String> = emptyList())
+
+@Serializable
+data class RSyncPayload(
+    val v: Int = 1,
+    val type: String = "",
+    val question: String = "",
+    val focus: String = "",
+    val status: String = "",
+    val summary: String = "",
+    val directAnswer: String = "",
+    val confidence: String = "",
+    val confidenceReason: String = "",
+    val path: List<String> = emptyList(),
+    val queries: List<String> = emptyList(),
+    val contradictions: List<String> = emptyList(),
+    val warnings: List<String> = emptyList(),
+    val followUps: List<String> = emptyList(),
+    val sources: List<RSyncSource> = emptyList(),
+    val findings: List<RSyncFinding> = emptyList(),
+    val qa: List<RSyncQa> = emptyList(),
+    val createdAt: Long = 0,
+    val finishedAt: Long? = null,
+)
+
+@Serializable
+data class RSyncItem(val id: String, val updatedAt: Long = 0, val payload: RSyncPayload? = null)
+
+@Serializable
+data class RSyncList(val v: Int = 1, val sync: Boolean = false, val items: List<RSyncItem> = emptyList(), val error: String? = null, val message: String? = null)
+
+@Serializable
+data class RSyncPush(val v: Int = 1, val items: List<RSyncItem> = emptyList())
+
+@Serializable
+data class RSyncPushResult(val v: Int = 1, val sync: Boolean = false, val error: String? = null, val message: String? = null)

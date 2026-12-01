@@ -40,6 +40,8 @@ class ResearchTest {
         override suspend fun status(server: String, token: String?) = RResult.Ok(RStatus(configured = true, paired = token != null))
         override suspend fun run(server: String, token: String, request: RRequest): RResult<RResponse> { requests += request; return next(request) }
         override suspend fun followup(server: String, token: String, request: RFollowupRequest): RResult<RFollowupResponse> = RResult.Ok(RFollowupResponse(answer = "از منابع همین گزارش.", suggestions = listOf("قدم بعدی چیست؟")))
+        override suspend fun syncGet(server: String, token: String) = RResult.Ok(RSyncList(sync = false))
+        override suspend fun syncPush(server: String, token: String, request: RSyncPush) = RResult.Ok(RSyncPushResult(sync = false))
     }
 
     companion object {

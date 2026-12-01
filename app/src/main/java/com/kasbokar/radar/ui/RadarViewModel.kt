@@ -46,6 +46,8 @@ class RadarViewModel(app: Application) : AndroidViewModel(app) {
     private val researchJobs = java.util.concurrent.ConcurrentHashMap<Long, kotlinx.coroutines.Job>()
     val researchRunning = MutableStateFlow<Set<Long>>(emptySet())
     val researchPaired = MutableStateFlow(false)
+    val researchCanSync = MutableStateFlow(false)
+    val researchSyncNote = MutableStateFlow<String?>(null)
 
     /** Set by the home-screen widget: "capture" or "voice". Consumed by RadarRoot once the app is unlocked. */
     val pendingCapture = MutableStateFlow<String?>(null)
@@ -303,6 +305,12 @@ class RadarViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun researchPreview(projectId: Long?, type: String, question: String, focus: String) =
         withContext(Dispatchers.IO) { research.buildRequest(projectId, type, question, focus) }
     fun deleteResearch(id: Long) = io { research.deleteResearch(id); toast("تحقیق حذف شد (پروژه و کارها دست نخوردند)") }
+    fun syncResearch(quiet: Boolean = true) = io {
+        val note = research.syncNow()
+        researchCanSync.value = note == null && researchTokens.has()
+        researchSyncNote.value = note
+        if (!quiet && note != null) toast(note)
+    }
     fun toggleFollow(run: ResearchRun) = io {
         val on = !run.followed
         research.setFollowed(run.id, on)
@@ -329,7 +337,7 @@ class RadarViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleSourceFavorite(s: ResearchSource) = io { research.toggleFavorite(s) }
     fun setResearchToken(t: String): Boolean {
         if (!com.kasbokar.radar.research.ResearchTokenStore.looksValid(t)) return false
-        researchTokens.set(t); researchPaired.value = true; toast("کد اتصال ذخیره شد"); return true
+        researchTokens.set(t); researchPaired.value = true; researchCanSync.value = false; researchSyncNote.value = "برای همگام‌سازی با گوگل وارد شو"; toast("کد اتصال ذخیره شد"); return true
     }
     /** 1.4.0: token handed back by the site's Google sign-in (radar://research-login?token=...). */
     fun loginWithResearchToken(t: String) {
@@ -338,7 +346,7 @@ class RadarViewModel(app: Application) : AndroidViewModel(app) {
         updateSettings { it.copy(researchEnabled = true) }
         toast("ورود با گوگل انجام شد ✅")
     }
-    fun clearResearchToken() { researchTokens.clear(); researchPaired.value = false; toast("اتصال تحقیق قطع شد") }
+    fun clearResearchToken() { researchTokens.clear(); researchPaired.value = false; researchCanSync.value = false; researchSyncNote.value = null; toast("اتصال تحقیق قطع شد") }
     fun checkResearchServer(onResult: (com.kasbokar.radar.research.RResult<com.kasbokar.radar.research.RStatus>) -> Unit) = io {
         val r = research.checkServer(); withContext(Dispatchers.Main) { onResult(r) }
     }
