@@ -1,5 +1,7 @@
 # RADAR — مرکز فرماندهی شخصی / Personal command center
 
+نسخه فعلی / Current version: **1.5.0** — تحقیق با ادامهٔ خودکار وقتی سهمیه یک سرویس تمام شود، ترجمهٔ فارسی منابع با برچسب «ترجمه‌شده»، و باز شدن یوتیوب/کروم بیرون از اپ.
+
 **فارسی:** رادار یک اپ اندروید (Kotlin + Jetpack Compose) برای مدیریت پروژه‌ها، کارها، فرصت‌ها، اهداف، حافظه و امور مالی شخصی است. همهٔ اطلاعات فقط روی گوشی ذخیره می‌شود. بخش «تحقیق رادار» (اختیاری) با سرور سایت kasbokarapp.com از اینترنت منبع و تحلیل فارسی پیدا می‌کند. هیچ کلید یا رمزی داخل این کد یا APK نیست.
 
 **English:** RADAR is an offline-first Android app (Kotlin, Jetpack Compose, Room, WorkManager) for projects, tasks, opportunities, goals, notes and personal finance, with an optional online "Research" feature backed by kasbokarapp.com. No API keys or secrets are in this repo or the APK.
