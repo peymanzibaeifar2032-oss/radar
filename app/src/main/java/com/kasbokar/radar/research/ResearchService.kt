@@ -184,6 +184,8 @@ class ResearchService(
                 status = status, queriesJson = ResearchRequestBuilder.encodeList(r.queries.take(12)), summary = r.summary.take(3000),
                 pathJson = ResearchRequestBuilder.encodeList(r.path.take(12)), contradictionsJson = ResearchRequestBuilder.encodeList(r.contradictions.take(10)),
                 warningsJson = ResearchRequestBuilder.encodeList(r.warnings.take(10)), sourceCount = r.sources.size, finishedAt = now(), error = "",
+                directAnswer = r.directAnswer.take(800), confidence = r.confidence.take(20), confidenceReason = r.confidenceReason.take(300),
+                followUpsJson = ResearchRequestBuilder.encodeList(r.followUps.take(4)),
             ))
         }
         return status
@@ -191,7 +193,7 @@ class ResearchService(
 
     /** Deletes one research and its sources/findings only. Projects, tasks and notes made from it stay. */
     suspend fun deleteResearch(id: Long) = repo.db.withTransaction {
-        dao.deleteFindingsFor(id); dao.deleteSourcesFor(id); dao.deleteResearchRow(id)
+        dao.deleteQaFor(id); dao.deleteFindingsFor(id); dao.deleteSourcesFor(id); dao.deleteResearchRow(id)
     }
 
     suspend fun deleteFinding(id: Long) = dao.deleteFindingRow(id)
@@ -242,7 +244,38 @@ class ResearchService(
 
     suspend fun toggleSaved(s: ResearchSource) = dao.updateSource(s.copy(saved = !s.saved))
     suspend fun toggleFavorite(s: ResearchSource) = dao.updateSource(s.copy(favorite = !s.favorite, saved = s.saved || !s.favorite))
+    suspend fun askFollowup(runId: Long, question: String): Pair<ResearchQa?, String?> {
+        val s = repo.settings.state.value
+        if (!s.researchEnabled) return null to failText(RFail.DISABLED)
+        val token = tokens.get()
+        if (token.isNullOrBlank()) return null to failText(RFail.NEEDS_SETUP)
+        val run = dao.research(runId) ?: return null to "این تحقیق پیدا نشد."
+        val sources = dao.sourcesFor(runId)
+        val findings = dao.findingsFor(runId)
+        val history = dao.allQa().filter { it.researchId == runId }.takeLast(4)
+        val req = RFollowupRequest(
+            question = question.trim().take(500),
+            report = RFollowupReport(
+                title = run.question.ifBlank { run.focus }.take(160),
+                summary = run.summary.take(1500),
+                directAnswer = run.directAnswer.take(800),
+                sources = sources.take(16).map { RFollowupSource(it.ref.ifBlank { "S${it.id}" }.take(8), it.title.take(200), it.takeaway.take(400), it.snippet.take(300)) },
+                findings = findings.take(10).map { RFollowupFinding(it.title.take(200), it.detail.take(400)) },
+                history = history.map { RFollowupTurn(it.question.take(400), it.answer.take(600)) },
+            ),
+        )
+        return when (val r = client.followup(s.researchServer, token, req)) {
+            is RResult.Fail -> null to r.message
+            is RResult.Ok -> {
+                val qa = ResearchQa(researchId = runId, question = question.trim().take(500), answer = r.value.answer.take(2000),
+                    sourceRefsJson = ResearchRequestBuilder.encodeList(r.value.sourceIds), suggestionsJson = ResearchRequestBuilder.encodeList(r.value.suggestions), createdAt = now())
+                val id = dao.insertQa(qa)
+                qa.copy(id = id) to null
+            }
+        }
+    }
 }
+
 
 /** Swappable for tests (a fake client/box); production uses HTTPS + Android Keystore. */
 object ResearchDeps {

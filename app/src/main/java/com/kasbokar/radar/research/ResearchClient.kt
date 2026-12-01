@@ -40,6 +40,7 @@ fun failText(kind: RFail): String = when (kind) {
 interface ResearchClient {
     suspend fun status(server: String, token: String?): RResult<RStatus>
     suspend fun run(server: String, token: String, request: RRequest): RResult<RResponse>
+    suspend fun followup(server: String, token: String, request: RFollowupRequest): RResult<RFollowupResponse>
 }
 
 class HttpResearchClient(private val connectTimeoutMs: Int = 15_000, private val readTimeoutMs: Int = 120_000) : ResearchClient {
@@ -55,6 +56,15 @@ class HttpResearchClient(private val connectTimeoutMs: Int = 15_000, private val
         when (val r = exchange(server, "POST", token, ResearchJson.encodeToString(RRequest.serializer(), request))) {
             is RResult.Fail -> r
             is RResult.Ok -> ResearchParse.response(r.value.first, r.value.second)
+        }
+    override suspend fun followup(server: String, token: String, request: RFollowupRequest): RResult<RFollowupResponse> =
+        when (val r = exchange(server, "POST", token, ResearchJson.encodeToString(RFollowupRequest.serializer(), request))) {
+            is RResult.Fail -> r
+            is RResult.Ok -> runCatching {
+                val body = ResearchJson.decodeFromString(RFollowupResponse.serializer(), r.value.second)
+                if (body.error != null && body.answer.isBlank()) RResult.Fail(if (r.value.first == 429) RFail.DAILY_CAP else RFail.SERVER, body.message ?: body.error)
+                else RResult.Ok(body)
+            }.getOrElse { RResult.Fail(RFail.BAD_RESPONSE, failText(RFail.BAD_RESPONSE)) }
         }
 
     private suspend fun exchange(server: String, method: String, token: String?, body: String?): RResult<Pair<Int, String>> = withContext(Dispatchers.IO) {

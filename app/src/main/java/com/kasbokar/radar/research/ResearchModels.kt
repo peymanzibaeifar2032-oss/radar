@@ -100,7 +100,7 @@ data class RSource(
 data class RFinding(val category: String = "ideas", val title: String = "", val detail: String = "", val action: String = "", val sourceIds: List<String> = emptyList())
 
 @Serializable
-data class RRemaining(val researches: Int = 0, val searches: Int = 0)
+data class RRemaining(val researches: Int = 0, val searches: Int = 0, val followups: Int = 0)
 
 @Serializable
 data class RResponse(
@@ -117,6 +117,44 @@ data class RResponse(
     val error: String? = null,
     val message: String? = null,
     val retryAfterSec: Int? = null,
+    val remainingToday: RRemaining? = null,
+    val directAnswer: String = "",
+    val confidence: String = "",
+    val confidenceReason: String = "",
+    val followUps: List<String> = emptyList(),
+)
+
+@Serializable
+data class RFollowupRequest(val v: Int = 1, val type: String = "followup", val question: String, val report: RFollowupReport)
+
+@Serializable
+data class RFollowupReport(
+    val title: String = "",
+    val summary: String = "",
+    val directAnswer: String = "",
+    val sources: List<RFollowupSource> = emptyList(),
+    val findings: List<RFollowupFinding> = emptyList(),
+    val history: List<RFollowupTurn> = emptyList(),
+)
+
+@Serializable
+data class RFollowupSource(val id: String, val title: String = "", val takeaway: String = "", val snippet: String = "")
+
+@Serializable
+data class RFollowupFinding(val title: String = "", val detail: String = "")
+
+@Serializable
+data class RFollowupTurn(val q: String, val a: String)
+
+@Serializable
+data class RFollowupResponse(
+    val v: Int = 1,
+    val status: String? = null,
+    val answer: String = "",
+    val sourceIds: List<String> = emptyList(),
+    val suggestions: List<String> = emptyList(),
+    val error: String? = null,
+    val message: String? = null,
     val remainingToday: RRemaining? = null,
 )
 

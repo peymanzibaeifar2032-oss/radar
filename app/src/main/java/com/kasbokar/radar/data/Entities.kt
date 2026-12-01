@@ -312,6 +312,10 @@ data class ResearchRun(
     val sourceCount: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
     val finishedAt: Long? = null,
+    val directAnswer: String = "",
+    val confidence: String = "",
+    val confidenceReason: String = "",
+    val followUpsJson: String = "[]",
 )
 
 @Serializable
@@ -351,5 +355,18 @@ data class ResearchFinding(
     val status: String = FindingStatus.NEW,
     val taskId: Long? = null,
     val edited: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+
+@Serializable
+@Entity(tableName = "radar_research_qa", indices = [Index("researchId"), Index("createdAt")])
+data class ResearchQa(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val researchId: Long,
+    val question: String,
+    val answer: String,
+    val sourceRefsJson: String = "[]",
+    val suggestionsJson: String = "[]",
     val createdAt: Long = System.currentTimeMillis(),
 )

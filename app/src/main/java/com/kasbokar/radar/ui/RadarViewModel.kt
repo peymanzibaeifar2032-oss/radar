@@ -39,6 +39,7 @@ class RadarViewModel(app: Application) : AndroidViewModel(app) {
     val researchRuns = dao.researchRuns().st()
     val researchSources = dao.researchSources().st()
     val researchFindings = dao.researchFindings().st()
+    val researchQa = dao.allQaFlow().st()
     val researchTokens = com.kasbokar.radar.research.ResearchTokenStore(app, com.kasbokar.radar.research.ResearchDeps.boxFactory())
     val research = com.kasbokar.radar.research.ResearchService(repo, com.kasbokar.radar.research.ResearchDeps.clientFactory(), researchTokens)
     /** Project id (0 = general) → running job, so a research can be cancelled. */
@@ -286,6 +287,12 @@ class RadarViewModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.IO) { research.buildRequest(projectId, type, question, focus) }
     fun deleteResearch(id: Long) = io { research.deleteResearch(id); toast("تحقیق حذف شد (پروژه و کارها دست نخوردند)") }
     fun deleteFinding(id: Long) = io { research.deleteFinding(id); toast("یافته حذف شد") }
+    fun askFollowup(runId: Long, question: String, onDone: (String?) -> Unit = {}) = io {
+        val (qa, err) = research.askFollowup(runId, question)
+        withContext(Dispatchers.Main) {
+            if (err != null) { toast(err); onDone(null) } else { onDone(qa?.answer) }
+        }
+    }
     fun prepareResearchTasks(ids: List<Long>, onDrafts: (List<com.kasbokar.radar.research.TaskDraft>) -> Unit) = io {
         val d = research.prepareTasks(ids); withContext(Dispatchers.Main) { onDrafts(d) }
     }
