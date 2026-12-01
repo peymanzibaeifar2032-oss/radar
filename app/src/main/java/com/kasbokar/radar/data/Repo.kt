@@ -199,6 +199,30 @@ class Repo(private val ctx: Context, val db: RadarDb, val settings: SettingsStor
         return safety
     }
 
+    /** Adds backup items as new rows (new ids). Does not delete or overwrite existing data or settings. */
+    suspend fun merge(data: BackupData): File {
+        val safety = autoBackup("before-merge")
+        db.withTransaction {
+            val proj = mutableMapOf<Long, Long>()
+            for (p in data.projects) proj[p.id] = dao.upsertProject(p.copy(id = 0))
+            fun pid(id: Long?) = id?.let { proj[it] }
+            for (t in data.tasks) dao.upsertTask(t.copy(id = 0, projectId = pid(t.projectId)))
+            for (o in data.opportunities) dao.upsertOpportunity(o.copy(id = 0))
+            for (m in data.memory) dao.upsertMemory(m.copy(id = 0, projectId = pid(m.projectId)))
+            for (f in data.finance) dao.upsertFinance(f.copy(id = 0, projectId = pid(f.projectId)))
+            for (g in data.goals) dao.upsertGoal(g.copy(id = 0, projectId = pid(g.projectId)))
+            for (d in data.decisions) dao.upsertDecision(d.copy(id = 0, projectId = pid(d.projectId)))
+            for (b in data.budgets) runCatching { dao.upsertBudget(b.copy(id = 0)) }
+            val rmap = mutableMapOf<Long, Long>()
+            for (r in data.research) rmap[r.id] = dao.insertResearch(r.copy(id = 0, projectId = pid(r.projectId), taskId = null))
+            for (s in data.researchSources) rmap[s.researchId]?.let { nid -> dao.insertSources(listOf(s.copy(id = 0, researchId = nid, projectId = pid(s.projectId)))) }
+            for (f in data.researchFindings) rmap[f.researchId]?.let { nid -> dao.insertFindings(listOf(f.copy(id = 0, researchId = nid, projectId = pid(f.projectId), taskId = null))) }
+            for (q in data.researchQa) rmap[q.researchId]?.let { nid -> dao.insertQa(q.copy(id = 0, researchId = nid)) }
+        }
+        log("restore", "backup", 0, "اطلاعات پشتیبان به داده‌های فعلی اضافه شد (${Fa.num(data.count)} مورد)")
+        return safety
+    }
+
     // ---------------- Optional demo data (clearly flagged isDemo, removable in one tap)
     suspend fun clearDemo() {
         db.withTransaction {

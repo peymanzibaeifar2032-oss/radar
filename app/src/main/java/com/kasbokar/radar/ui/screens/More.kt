@@ -199,12 +199,12 @@ fun SettingsScreen(vm: RadarViewModel, nav: NavHostController) {
                 Text("دادهٔ نمونه با علامت جداگانه ذخیره می‌شود و با یک دکمه کامل پاک می‌شود؛ به داده‌های واقعی تو دست نمی‌زند.", style = MaterialTheme.typography.bodySmall, color = P.textDim)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                     OutlinedButton(onClick = { vm.loadDemo() }, enabled = !s.demoLoaded) { Text("افزودن دادهٔ نمونه") }
-                    OutlinedButton(onClick = { confirmDemo = true }, enabled = s.demoLoaded) { Text("حذف دادهٔ نمونه", color = P.coral) }
+                    OutlinedButton(onClick = { confirmDemo = true }) { Text("حذف داده‌های نمونه", color = P.coral) }
                 }
             }
         }
     }
-    if (confirmDemo) ConfirmDialog("حذف دادهٔ نمونه", "فقط موارد نمونه حذف می‌شوند.", onConfirm = { confirmDemo = false; vm.clearDemo() }, onDismiss = { confirmDemo = false })
+    if (confirmDemo) ConfirmDialog("حذف داده‌های نمونه", "فقط موارد نمونه (که برای آشنایی اضافه شده‌اند) حذف می‌شوند. داده‌های خودت می‌ماند.", onConfirm = { confirmDemo = false; vm.clearDemo() }, onDismiss = { confirmDemo = false })
 }
 
 @Composable
@@ -304,6 +304,7 @@ fun BackupScreen(vm: RadarViewModel, nav: NavHostController) {
                 RField("رمز برای فایل (اختیاری ولی توصیه‌شده)", exportPass, { exportPass = it }, keyboard = KeyboardType.Password)
                 Text(if (exportPass.isBlank()) "بدون رمز: هر کس فایل را داشته باشد می‌تواند بخواند." else "با رمز: فایل با AES-256 رمزگذاری می‌شود. رمز را فراموش نکن؛ قابل بازیابی نیست.", style = MaterialTheme.typography.labelSmall, color = if (exportPass.isBlank()) P.amber else P.emerald)
                 Button(onClick = { create.launch("RADAR-backup-$stamp.json") }, modifier = Modifier.padding(top = 8.dp)) { Icon(Icons.Rounded.Download, null); Spacer(Modifier.width(6.dp)); Text("ذخیرهٔ فایل پشتیبان") }
+                OutlinedButton(onClick = { vm.shareBackup(exportPass.ifBlank { null }) }, modifier = Modifier.padding(top = 8.dp)) { Icon(Icons.Rounded.Share, null); Spacer(Modifier.width(6.dp)); Text("اشتراک یا ذخیره در جای دیگر") }
                 if (s.lastBackupAt > 0) Text("آخرین پشتیبان: " + Jalali.longDate(Time.date(s.lastBackupAt)) + " " + Time.clock(s.lastBackupAt), style = MaterialTheme.typography.labelSmall, color = P.textDim)
             }
             GlassCard(Modifier.fillMaxWidth().padding(top = 12.dp), accent = P.cyan) {
@@ -334,11 +335,20 @@ fun BackupScreen(vm: RadarViewModel, nav: NavHostController) {
         }
     }
     preview?.let { d ->
-        ConfirmDialog(
-            "بازیابی اطلاعات؟",
-            "این فایل شامل ${Fa.num(d.projects.size)} پروژه، ${Fa.num(d.tasks.size)} کار، ${Fa.num(d.opportunities.size)} فرصت، ${Fa.num(d.memory.size)} مورد حافظه، ${Fa.num(d.finance.size)} رکورد مالی، ${Fa.num(d.goals.size)} هدف و ${Fa.num(d.decisions.size)} تصمیم است (تاریخ ${Jalali.shortDate(Time.date(d.exportedAt), true)}).\n\nاطلاعات فعلی جایگزین می‌شود، ولی قبلش یک نسخهٔ خودکار از آن ذخیره می‌شود.",
-            confirm = "بازیابی کن", danger = true,
-            onConfirm = { vm.restore(d); preview = null; locals = vm.localBackups() }, onDismiss = { preview = null },
+        val summary = "این فایل شامل ${Fa.num(d.projects.size)} پروژه، ${Fa.num(d.tasks.size)} کار، ${Fa.num(d.opportunities.size)} فرصت، ${Fa.num(d.memory.size)} مورد حافظه، ${Fa.num(d.finance.size)} رکورد مالی، ${Fa.num(d.goals.size)} هدف و ${Fa.num(d.decisions.size)} تصمیم است (تاریخ ${Jalali.shortDate(Time.date(d.exportedAt), true)})."
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { preview = null },
+            title = { Text("ورود پشتیبان") },
+            text = { Text(summary + "\n\n«افزودن» داده‌ها را به اطلاعات فعلی اضافه می‌کند و چیزی را پاک نمی‌کند. «جایگزینی» همه را با فایل عوض می‌کند (قبلش یک نسخهٔ خودکار ذخیره می‌شود).") },
+            confirmButton = {
+                Button(onClick = { vm.mergeBackup(d); preview = null; locals = vm.localBackups() }) { Text("افزودن به داده‌های فعلی") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { vm.restore(d); preview = null; locals = vm.localBackups() }) { Text("جایگزینی همه", color = P.coral) }
+                    TextButton(onClick = { preview = null }) { Text("انصراف") }
+                }
+            },
         )
     }
     confirmLocal?.let { f ->

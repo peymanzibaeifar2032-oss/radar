@@ -242,6 +242,30 @@ class ResearchService(
         dao.updateFinding(f.copy(status = if (rejected) FindingStatus.REJECTED else FindingStatus.NEW))
     }
 
+    suspend fun setFollowed(id: Long, on: Boolean) {
+        val r = dao.research(id) ?: return
+        dao.updateResearch(r.copy(followed = on))
+    }
+
+    /** Weekly refresh of followed topics. Returns titles that had new sources (for notifications). */
+    suspend fun refreshFollowed(): List<Pair<String, Int>> {
+        val out = mutableListOf<Pair<String, Int>>()
+        for (run in dao.followedRuns()) {
+            val old = dao.sourcesFor(run.id).map { it.url }.toSet()
+            when (val r = start(run.projectId, "quick", run.question, run.focus, force = true)) {
+                is StartOutcome.Finished -> {
+                    val nid = r.runId
+                    val added = dao.sourcesFor(nid).map { it.url }.toSet() - old
+                    dao.updateResearch(run.copy(followed = false))
+                    dao.research(nid)?.let { dao.updateResearch(it.copy(followed = true)) }
+                    if (added.isNotEmpty()) out += (run.question.ifBlank { run.focus }.ifBlank { "تحقیق" } to added.size)
+                }
+                else -> { /* quota or failure: leave the follow in place */ }
+            }
+        }
+        return out
+    }
+
     suspend fun toggleSaved(s: ResearchSource) = dao.updateSource(s.copy(saved = !s.saved))
     suspend fun toggleFavorite(s: ResearchSource) = dao.updateSource(s.copy(favorite = !s.favorite, saved = s.saved || !s.favorite))
     suspend fun askFollowup(runId: Long, question: String): Pair<ResearchQa?, String?> {

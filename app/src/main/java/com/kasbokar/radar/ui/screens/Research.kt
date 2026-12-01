@@ -309,6 +309,9 @@ fun ResearchDetailScreen(vm: RadarViewModel, nav: NavHostController, id: Long) {
     Column {
         RTopBar(RType.label(r.type), { nav.popBackStack() }, subtitle = listOfNotNull(project?.name, whenText(r.createdAt)).joinToString(" • ")) {
             IconButton(onClick = { selecting = !selecting; selected = emptySet() }) { Icon(if (selecting) Icons.Rounded.Close else Icons.Rounded.Checklist, "انتخاب چندتایی", tint = P.text) }
+            if (r.status == ResearchStatus.DONE || r.status == ResearchStatus.PARTIAL) IconButton(onClick = { vm.toggleFollow(r) }) {
+                Icon(if (r.followed) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsNone, if (r.followed) "دنبال می‌شود" else "دنبال کن", tint = if (r.followed) P.cyan else P.text)
+            }
             IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Rounded.DeleteOutline, "حذف تحقیق", tint = P.text) }
         }
         ScreenList {
@@ -399,6 +402,7 @@ fun ResearchDetailScreen(vm: RadarViewModel, nav: NavHostController, id: Long) {
             if (r.status == ResearchStatus.DONE || r.status == ResearchStatus.PARTIAL) item {
                 SectionHeader("ادامهٔ تحقیق", Icons.Rounded.ManageSearch, P.violetSoft)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { vm.toggleFollow(r) }, shape = RoundedCornerShape(14.dp)) { Text(if (r.followed) "دنبال می‌شود ✓" else "دنبال کن") }
                     OutlinedButton(onClick = { followUp = RType.QUESTION to "" }, shape = RoundedCornerShape(14.dp)) { Text("سؤال تکمیلی") }
                     OutlinedButton(onClick = { followUp = RType.DEEP to (r.question.ifBlank { r.focus }) }, shape = RoundedCornerShape(14.dp)) { Text("عمیق‌تر") }
                     if (r.projectId != null) OutlinedButton(onClick = { followUp = RType.UPDATE to "" }, shape = RoundedCornerShape(14.dp)) { Text("تازه‌ها") }

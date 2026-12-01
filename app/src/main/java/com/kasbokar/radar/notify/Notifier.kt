@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
 
 object Notifier {
     const val CH_TASKS = "radar_tasks"; const val CH_OVERDUE = "radar_overdue"; const val CH_FINANCE = "radar_finance"
-    const val CH_FOLLOW = "radar_followup"; const val CH_PROJECTS = "radar_projects"
+    const val CH_FOLLOW = "radar_followup"; const val CH_PROJECTS = "radar_projects"; const val CH_RESEARCH = "radar_research"
 
     fun createChannels(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -36,6 +36,7 @@ object Notifier {
             Triple(CH_FINANCE, "پرداخت‌ها و دریافت‌ها", NotificationManager.IMPORTANCE_DEFAULT),
             Triple(CH_FOLLOW, "پیگیری فرصت‌ها و تصمیم‌ها", NotificationManager.IMPORTANCE_LOW),
             Triple(CH_PROJECTS, "پروژه‌های بی‌حرکت", NotificationManager.IMPORTANCE_LOW),
+            Triple(CH_RESEARCH, "تحقیق رادار", NotificationManager.IMPORTANCE_DEFAULT),
         ).forEach { (id, name, imp) -> nm.createNotificationChannel(NotificationChannel(id, name, imp)) }
     }
 
