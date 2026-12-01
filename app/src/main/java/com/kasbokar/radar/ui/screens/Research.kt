@@ -231,12 +231,20 @@ fun ResearchListScreen(vm: RadarViewModel, nav: NavHostController, projectId: Lo
     val list = if (projectId > 0) runs.filter { it.projectId == projectId } else runs
     var showNew by remember { mutableStateOf(false) }
     var toDelete by remember { mutableStateOf<ResearchRun?>(null) }
+    val syncNote by vm.researchSyncNote.collectAsStateWithLifecycle()
+    val canSync by vm.researchCanSync.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.syncResearch() }
     Column {
         RTopBar(if (project != null) "تحقیق‌های ${project.name}" else "تحقیق رادار", { nav.popBackStack() }, subtitle = "${Fa.num(list.size)} تحقیق") {
             IconButton(onClick = { nav.navigate("researchSettings") }) { Icon(Icons.Rounded.Settings, "تنظیمات تحقیق", tint = P.text) }
         }
         ScreenList {
             item { ResearchSetupBanner(vm, nav) }
+            if (syncNote != null) item {
+                Text(syncNote!!, style = MaterialTheme.typography.bodySmall, color = P.amber, modifier = Modifier.padding(top = 8.dp).testTag("syncNote"))
+            } else if (canSync) item {
+                Text("تحقیق‌های این حساب بین گوشی‌ها همگام می‌شوند.", style = MaterialTheme.typography.labelSmall, color = P.textFaint, modifier = Modifier.padding(top = 6.dp))
+            }
             item {
                 val key = project?.id ?: 0L
                 Button(onClick = { showNew = true }, enabled = key !in running, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(top = 10.dp).testTag("newResearchBtn")) {

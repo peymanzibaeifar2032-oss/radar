@@ -78,6 +78,7 @@ interface RadarDao {
     @Query("SELECT * FROM radar_research ORDER BY createdAt DESC") fun researchRuns(): Flow<List<ResearchRun>>
     @Query("SELECT * FROM radar_research") suspend fun allResearch(): List<ResearchRun>
     @Query("SELECT * FROM radar_research WHERE followed = 1") suspend fun followedRuns(): List<ResearchRun>
+    @Query("SELECT * FROM radar_research WHERE syncId = :syncId LIMIT 1") suspend fun runBySyncId(syncId: String): ResearchRun?
     @Query("SELECT * FROM radar_research WHERE id = :id") suspend fun research(id: Long): ResearchRun?
     @Query("SELECT * FROM radar_research WHERE projectId = :pid ORDER BY createdAt DESC") suspend fun researchForProject(pid: Long): List<ResearchRun>
     @Insert suspend fun insertResearch(r: ResearchRun): Long
@@ -144,7 +145,7 @@ interface RadarDao {
 
 @Database(
     entities = [Project::class, Task::class, Opportunity::class, MemoryItem::class, FinanceRecord::class, Goal::class, Decision::class, Activity::class, Budget::class, ResearchRun::class, ResearchSource::class, ResearchFinding::class, ResearchQa::class],
-    version = 6, exportSchema = true,
+    version = 7, exportSchema = true,
 )
 abstract class RadarDb : RoomDatabase() {
     abstract fun dao(): RadarDao
@@ -220,6 +221,13 @@ abstract class RadarDb : RoomDatabase() {
                 db.execSQL("ALTER TABLE `radar_research` ADD COLUMN `followed` INTEGER NOT NULL DEFAULT 0")
             }
         }
-        val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+        val MIGRATION_6_7 = object : androidx.room.migration.Migration(6, 7) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `radar_research` ADD COLUMN `syncId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `radar_research` ADD COLUMN `syncUpdatedAt` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_radar_research_syncId` ON `radar_research` (`syncId`)")
+            }
+        }
+        val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
     }
 }

@@ -81,7 +81,7 @@ class MigrationTest {
         dao.upsertTask(t.copy(recurInterval = 2, recurDays = "6,1"))
         assertEquals("6,1", dao.task(7)!!.recurDays)
         val ver = db.openHelper.readableDatabase.version
-        assertEquals(6, ver) // 1 -> … -> 6 chained
+        assertEquals(7, ver) // 1 -> … -> 7 chained
         assertEquals("", dao.allFinance().single().sourceId)
         db.close()
     }
@@ -130,7 +130,7 @@ class MigrationTest {
         assertTrue(fin.all { it.sourceId == "" && it.importBatch == "" })
         assertEquals(1, dao.allBudgets().size)
         assertNull(dao.lastImportBatch())
-        assertEquals(6, db.openHelper.readableDatabase.version)
+        assertEquals(7, db.openHelper.readableDatabase.version)
         db.close()
     }
 
@@ -184,7 +184,7 @@ class MigrationTest {
         assertEquals("پروژهٔ ۱.۲", dao.allProjects().single().name)
         assertEquals("کار قدیمی", dao.allTasks().single().title)
         val f = dao.allFinance().single(); assertEquals(12_000_000L, f.amount); assertEquals("site:1", f.sourceId); assertEquals("b1", f.importBatch)
-        assertEquals(6, db.openHelper.readableDatabase.version)
+        assertEquals(7, db.openHelper.readableDatabase.version)
         assertTrue(dao.allResearch().isEmpty() && dao.allResearchSources().isEmpty() && dao.allResearchFindings().isEmpty())
         val rid = dao.insertResearch(ResearchRun(projectId = 5, type = "initial"))
         dao.insertSources(listOf(
@@ -244,7 +244,7 @@ class MigrationTest {
         assertEquals("", r.directAnswer)
         assertEquals("", r.confidence)
         assertEquals("[]", r.followUpsJson)
-        assertEquals(6, db.openHelper.readableDatabase.version)
+        assertEquals(7, db.openHelper.readableDatabase.version)
         assertTrue(dao.allQa().isEmpty())
         dao.insertQa(ResearchQa(researchId = 11, question = "چرا؟", answer = "چون منابع همین گزارش می‌گویند.", createdAt = 3000))
         assertEquals(1, dao.allQa().size)
@@ -268,7 +268,7 @@ class MigrationTest {
         val db = Room.databaseBuilder(ctx, RadarDb::class.java, "mig-test-v5via4.db").addMigrations(*RadarDb.MIGRATIONS).allowMainThreadQueries().build()
         val r = db.dao().allResearch().single()
         assertEquals(false, r.followed)
-        assertEquals(6, db.openHelper.readableDatabase.version)
+        assertEquals(7, db.openHelper.readableDatabase.version)
         db.dao().updateResearch(r.copy(followed = true))
         assertEquals(true, db.dao().followedRuns().single().followed)
         db.close()
@@ -276,8 +276,26 @@ class MigrationTest {
 
     @Test fun migrationSqlMatchesExportedSchema6() {
         val src = listOf(File("src/main/java/com/kasbokar/radar/data/Db.kt"), File("app/src/main/java/com/kasbokar/radar/data/Db.kt")).first { it.exists() }.readText()
-        val m = src.substringAfter("MIGRATION_5_6").substringBefore("MIGRATIONS")
+        val m = src.substringAfter("MIGRATION_5_6").substringBefore("MIGRATION_6_7")
         assertTrue(m.contains("ALTER TABLE `radar_research` ADD COLUMN `followed`"))
+        assertFalse(m.contains("DROP") || m.contains("DELETE") || m.contains("UPDATE "))
+        assertFalse("never destructive", src.contains("fallbackToDestructiveMigration"))
+    }
+
+    @Test fun migrate6to7AddsSyncId() = runBlocking {
+        createV4("mig-test-v6via4.db")
+        val db = Room.databaseBuilder(ctx, RadarDb::class.java, "mig-test-v6via4.db").addMigrations(*RadarDb.MIGRATIONS).allowMainThreadQueries().build()
+        val r = db.dao().allResearch().single()
+        assertEquals("", r.syncId)
+        assertEquals(0L, r.syncUpdatedAt)
+        assertEquals(7, db.openHelper.readableDatabase.version)
+        db.close()
+    }
+
+    @Test fun migrationSqlMatchesExportedSchema7() {
+        val src = listOf(File("src/main/java/com/kasbokar/radar/data/Db.kt"), File("app/src/main/java/com/kasbokar/radar/data/Db.kt")).first { it.exists() }.readText()
+        val m = src.substringAfter("MIGRATION_6_7").substringBefore("MIGRATIONS")
+        assertTrue(m.contains("ALTER TABLE `radar_research` ADD COLUMN `syncId`"))
         assertFalse(m.contains("DROP") || m.contains("DELETE") || m.contains("UPDATE "))
         assertFalse("never destructive", src.contains("fallbackToDestructiveMigration"))
     }
