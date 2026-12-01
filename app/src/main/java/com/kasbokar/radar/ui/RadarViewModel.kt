@@ -250,6 +250,23 @@ class RadarViewModel(app: Application) : AndroidViewModel(app) {
             .onSuccess { toast("بازیابی انجام شد. نسخهٔ قبلی هم خودکار ذخیره شد.") }
             .onFailure { toast("بازیابی ناموفق بود: ${it.message}") }
     }
+    fun mergeBackup(data: BackupData) = io {
+        runCatching { repo.merge(data) }
+            .onSuccess { toast("اطلاعات فایل به داده‌های فعلی اضافه شد. چیزی پاک نشد.") }
+            .onFailure { toast("افزودن ناموفق بود: ${it.message}") }
+    }
+    fun shareBackup(password: String?) = io {
+        runCatching {
+            val dir = java.io.File(getApplication<Application>().cacheDir, "share").apply { mkdirs() }
+            val f = java.io.File(dir, "RADAR-backup-${System.currentTimeMillis()}.json")
+            f.writeText(com.kasbokar.radar.core.BackupCodec.encode(repo.snapshot(), password))
+            val uri = androidx.core.content.FileProvider.getUriForFile(getApplication(), getApplication<Application>().packageName + ".files", f)
+            withContext(Dispatchers.Main) {
+                val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("application/json").putExtra(android.content.Intent.EXTRA_STREAM, uri).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                getApplication<Application>().startActivity(android.content.Intent.createChooser(i, "اشتراک پشتیبان RADAR").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }.onFailure { toast("اشتراک ناموفق بود: ${it.message}") }
+    }
 
     fun localBackups() = repo.backupDir().listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
     fun manualLocalBackup() = io { repo.autoBackup("manual"); toast("نسخهٔ پشتیبان داخلی ساخته شد") }
@@ -286,6 +303,11 @@ class RadarViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun researchPreview(projectId: Long?, type: String, question: String, focus: String) =
         withContext(Dispatchers.IO) { research.buildRequest(projectId, type, question, focus) }
     fun deleteResearch(id: Long) = io { research.deleteResearch(id); toast("تحقیق حذف شد (پروژه و کارها دست نخوردند)") }
+    fun toggleFollow(run: ResearchRun) = io {
+        val on = !run.followed
+        research.setFollowed(run.id, on)
+        toast(if (on) "این موضوع دنبال می‌شود؛ هفته‌ای یک بار اگر چیز تازه‌ای باشد خبر می‌دهی." else "دیگر دنبال نمی‌شود")
+    }
     fun deleteFinding(id: Long) = io { research.deleteFinding(id); toast("یافته حذف شد") }
     fun askFollowup(runId: Long, question: String, onDone: (String?) -> Unit = {}) = io {
         val (qa, err) = research.askFollowup(runId, question)

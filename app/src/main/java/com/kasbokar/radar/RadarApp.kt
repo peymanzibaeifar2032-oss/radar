@@ -17,5 +17,6 @@ class RadarApp : Application() {
         Notifier.createChannels(this)
         runCatching { Notifier.scheduleDaily(this, settings.state.value.digestHour) }
         runCatching { com.kasbokar.radar.backup.AutoBackup.schedule(this, settings.state.value) }
+        runCatching { com.kasbokar.radar.research.FollowWorker.schedule(this) }
     }
 }

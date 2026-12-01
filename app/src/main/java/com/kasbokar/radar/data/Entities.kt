@@ -316,6 +316,8 @@ data class ResearchRun(
     val confidence: String = "",
     val confidenceReason: String = "",
     val followUpsJson: String = "[]",
+    /** 1.6.0: weekly refresh of this topic. */
+    val followed: Boolean = false,
 )
 
 @Serializable

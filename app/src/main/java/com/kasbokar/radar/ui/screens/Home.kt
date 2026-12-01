@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
@@ -85,7 +86,7 @@ fun HomeScreen(vm: RadarViewModel, nav: NavHostController) {
                 IconButton(onClick = { nav.navigate("search") }, modifier = Modifier.clip(CircleShape).background(P.surface2.copy(alpha = 0.7f))) { Icon(Icons.Rounded.Search, "جست‌وجو", tint = P.text) }
             }
         }
-        if (isEmpty) item { WelcomeCard(vm, nav) }
+        if (!s.onboarded || isEmpty) item { WelcomeCard(vm, nav) }
         item {
             HeroCard(Modifier.fillMaxWidth().padding(top = 8.dp), onClick = { nav.navigate("tasks?filter=today") }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -98,7 +99,7 @@ fun HomeScreen(vm: RadarViewModel, nav: NavHostController) {
                     }
                     Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("امروز من", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                        Text("کار مهم امروز", style = MaterialTheme.typography.titleMedium, color = Color.White)
                         Spacer(Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             HeroStat(Fa.num(todayTasks.size), "کار امروز"); HeroStat(Fa.num(doneToday), "انجام‌شده"); HeroStat(Fa.num(todayTasks.size - doneToday), "باقی‌مانده")
@@ -112,16 +113,7 @@ fun HomeScreen(vm: RadarViewModel, nav: NavHostController) {
                 }
             }
         }
-        item { HomeResearchCard(vm, nav) }
         item { NextStepCard(suggestion, vm, nav, tasks) }
-        item {
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatTile("عقب‌افتاده", Fa.num(overdue.size), if (overdue.isEmpty()) P.emerald else P.coral, Icons.Rounded.Alarm, Modifier.weight(1f)) { nav.navigate("tasks?filter=overdue") }
-                StatTile("موعد نزدیک", Fa.num(soon.size), P.amber, Icons.Rounded.HourglassTop, Modifier.weight(1f)) { nav.navigate("tasks?filter=week") }
-                StatTile("پروژهٔ فعال", Fa.num(activeProjects.size), P.violetSoft, Icons.Rounded.RocketLaunch, Modifier.weight(1f)) { nav.navigate("projects") }
-                StatTile("موجودی", Fa.moneyShort(summary.balance, "").trim(), if (summary.balance >= 0) P.emerald else P.coral, Icons.Rounded.AccountBalanceWallet, Modifier.weight(1f)) { nav.navigate("finance") }
-            }
-        }
         val todayList = (overdue + live.filter { it.status != TaskStatus.DONE && it.dueDate != null && Time.date(it.dueDate) == today })
             .let { l -> NextStepEngine.rank(l, projects, today).mapNotNull { sug -> l.firstOrNull { it.id == sug.taskId } } }
         item { SectionHeader("کارهای امروز", Icons.Rounded.TaskAlt, P.cyan, "همه", { nav.navigate("tasks?filter=today") }) }
@@ -132,14 +124,28 @@ fun HomeScreen(vm: RadarViewModel, nav: NavHostController) {
         }
         items(todayList.take(5), key = { "t${it.id}" }) { t -> TaskRow(t, vm, t.projectId?.let { pm[it]?.name }, { nav.navigate("taskEdit/${t.id}") }) }
 
-        if (activeProjects.isNotEmpty()) {
-            item { SectionHeader("پروژه‌های در جریان", Icons.Rounded.RocketLaunch, P.violetSoft, "همه", { nav.navigate("projects") }) }
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(activeProjects.take(8), key = { it.id }) { p ->
-                        ProjectCard(p, ProjectCalc.progress(p, tasks), tasks.count { it.projectId == p.id && it.status != TaskStatus.DONE }, { nav.navigate("project/${p.id}") }, Modifier.width(250.dp))
-                    }
+        item { HomeResearchCard(vm, nav) }
+
+        item { SectionHeader("پروژه‌ها", Icons.Rounded.RocketLaunch, P.violetSoft, "همه", { nav.navigate("projects") }) }
+        if (activeProjects.isEmpty()) item {
+            GlassCard(Modifier.fillMaxWidth()) {
+                Text("هنوز پروژه‌ای نداری. یکی بساز تا کارها و تحقیق‌ها دور آن جمع شوند.", style = MaterialTheme.typography.bodySmall, color = P.textDim)
+                TextButton(onClick = { nav.navigate("projectEdit/0") }) { Text("پروژهٔ تازه") }
+            }
+        } else item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(activeProjects.take(8), key = { it.id }) { p ->
+                    ProjectCard(p, ProjectCalc.progress(p, tasks), tasks.count { it.projectId == p.id && it.status != TaskStatus.DONE }, { nav.navigate("project/${p.id}") }, Modifier.width(250.dp))
                 }
+            }
+        }
+
+        item {
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatTile("عقب‌افتاده", Fa.num(overdue.size), if (overdue.isEmpty()) P.emerald else P.coral, Icons.Rounded.Alarm, Modifier.weight(1f)) { nav.navigate("tasks?filter=overdue") }
+                StatTile("موعد نزدیک", Fa.num(soon.size), P.amber, Icons.Rounded.HourglassTop, Modifier.weight(1f)) { nav.navigate("tasks?filter=week") }
+                StatTile("پروژهٔ فعال", Fa.num(activeProjects.size), P.violetSoft, Icons.Rounded.RocketLaunch, Modifier.weight(1f)) { nav.navigate("projects") }
+                StatTile("موجودی", Fa.moneyShort(summary.balance, "").trim(), if (summary.balance >= 0) P.emerald else P.coral, Icons.Rounded.AccountBalanceWallet, Modifier.weight(1f)) { nav.navigate("finance") }
             }
         }
         val topOpps = opps.filter { it.status !in listOf(OppStatus.REJECTED, OppStatus.DONE) }.map { it to OpportunityScorer.score(it, s.weights) }.sortedByDescending { it.second.total }.take(3)
@@ -239,14 +245,18 @@ private fun NextStepCard(sug: Suggestion?, vm: RadarViewModel, nav: NavHostContr
 private fun WelcomeCard(vm: RadarViewModel, nav: NavHostController) {
     val s by vm.settings.collectAsState()
     var name by remember { mutableStateOf(s.name) }
-    GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp), accent = P.cyan) {
+    GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp).testTag("welcome"), accent = P.cyan) {
         Text("به RADAR خوش آمدی", style = MaterialTheme.typography.titleLarge, color = P.text)
-        Text("مرکز فرماندهی شخصی تو؛ همه چیز فقط روی همین گوشی ذخیره می‌شود و برای کارهای روزانه به اینترنت نیاز ندارد (فقط «تحقیق» وقتی خودت بزنی آنلاین است).", style = MaterialTheme.typography.bodySmall, color = P.textDim)
-        RField("اسمت چیست؟ (برای سلام شخصی)", name, { name = it })
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { vm.updateSettings { it.copy(name = name.trim(), onboarded = true) } }, shape = RoundedCornerShape(14.dp)) { Text("ذخیره") }
-            OutlinedButton(onClick = { nav.navigate("projectEdit/0") }, shape = RoundedCornerShape(14.dp)) { Text("اولین پروژه") }
+        Text("اپ خالی شروع می‌شود. همین سه قدم کافی است:", style = MaterialTheme.typography.bodyMedium, color = P.text, modifier = Modifier.padding(top = 6.dp))
+        Text("۱. یک کار برای امروز بساز.", style = MaterialTheme.typography.bodySmall, color = P.textDim, modifier = Modifier.padding(top = 8.dp))
+        Text("۲. اگر سؤالی داری، یک «تحقیق تازه» بزن.", style = MaterialTheme.typography.bodySmall, color = P.textDim)
+        Text("۳. برای کار بزرگ‌تر، یک پروژه باز کن.", style = MaterialTheme.typography.bodySmall, color = P.textDim)
+        RField("اسمت چیست؟ (اختیاری)", name, { name = it })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+            OutlinedButton(onClick = { nav.navigate("taskEdit/0") }, shape = RoundedCornerShape(14.dp)) { Text("کار امروز") }
+            OutlinedButton(onClick = { nav.navigate("researchAll") }, shape = RoundedCornerShape(14.dp)) { Text("تحقیق تازه") }
+            OutlinedButton(onClick = { nav.navigate("projectEdit/0") }, shape = RoundedCornerShape(14.dp)) { Text("پروژه") }
         }
-        TextButton(onClick = { vm.loadDemo() }) { Icon(Icons.Rounded.Science, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("فقط برای دیدن امکانات: دادهٔ نمونه (قابل حذف)") }
+        Button(onClick = { vm.updateSettings { it.copy(name = name.trim(), onboarded = true) } }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("شروع کردم") }
     }
 }
