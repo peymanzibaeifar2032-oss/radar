@@ -27,6 +27,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import com.kasbokar.radar.core.*
 import com.kasbokar.radar.data.*
+import com.kasbokar.radar.ui.openResearchLink
 import com.kasbokar.radar.research.*
 import com.kasbokar.radar.ui.*
 import kotlinx.coroutines.launch
@@ -55,9 +56,7 @@ private fun rememberOpenUrl(vm: RadarViewModel): (String) -> Unit {
     return { raw ->
         val safe = ResearchUrls.safeHttps(raw)
         if (safe == null) vm.toast("این لینک امن نیست و باز نمی‌شود")
-        else try {
-            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safe)).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (e: ActivityNotFoundException) { vm.toast("مرورگری روی گوشی پیدا نشد") }
+        else if (!openResearchLink(ctx, safe)) vm.toast("مرورگری روی گوشی پیدا نشد")
     }
 }
 
@@ -448,8 +447,19 @@ private fun SourceCard(s: ResearchSource, openUrl: (String) -> Unit, vm: RadarVi
             if (s.date.isNotBlank()) Pill(Fa.digits(s.date.take(10)), P.textDim)
             if (s.relevance > 0) Pill("ارتباط ${Fa.num(s.relevance)}٪", if (s.relevance >= 70) P.emerald else P.amber)
         }
+        val translated = s.takeaway.isNotBlank() && !s.lang.startsWith("fa") && s.takeaway != s.snippet
+        var showOrig by remember { mutableStateOf(false) }
         if (s.takeaway.isNotBlank()) Text(s.takeaway, style = MaterialTheme.typography.bodySmall, color = P.text, modifier = Modifier.padding(top = 6.dp))
         else if (s.snippet.isNotBlank()) Text(s.snippet, style = MaterialTheme.typography.bodySmall, color = P.textDim, maxLines = 4, modifier = Modifier.padding(top = 6.dp))
+        if (translated) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                Pill("ترجمه‌شده", P.cyan)
+                TextButton(onClick = { showOrig = !showOrig }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                    Text(if (showOrig) "پنهان کردن متن اصلی" else "نمایش متن اصلی", style = MaterialTheme.typography.labelSmall, color = P.cyan)
+                }
+            }
+            if (showOrig && s.snippet.isNotBlank()) Text(s.snippet, style = MaterialTheme.typography.bodySmall, color = P.textDim, modifier = Modifier.padding(top = 2.dp))
+        }
         if (s.why.isNotBlank()) Text("چرا مهم است: ${s.why}", style = MaterialTheme.typography.labelSmall, color = P.textDim, modifier = Modifier.padding(top = 4.dp))
         if (s.howToUse.isNotBlank()) Text("کاربرد برای پروژه: ${s.howToUse}", style = MaterialTheme.typography.labelSmall, color = P.emerald, modifier = Modifier.padding(top = 2.dp))
         FlowRow {
