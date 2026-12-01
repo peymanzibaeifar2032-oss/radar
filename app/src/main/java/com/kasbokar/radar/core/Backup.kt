@@ -36,6 +36,8 @@ data class BackupData(
     val research: List<ResearchRun> = emptyList(),
     val researchSources: List<ResearchSource> = emptyList(),
     val researchFindings: List<ResearchFinding> = emptyList(),
+    /** Added in 1.5.1 (optional). */
+    val researchQa: List<ResearchQa> = emptyList(),
     val settings: Map<String, String> = emptyMap(),
 ) {
     val count get() = projects.size + tasks.size + opportunities.size + memory.size + finance.size + goals.size + decisions.size

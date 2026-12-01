@@ -81,7 +81,7 @@ class MigrationTest {
         dao.upsertTask(t.copy(recurInterval = 2, recurDays = "6,1"))
         assertEquals("6,1", dao.task(7)!!.recurDays)
         val ver = db.openHelper.readableDatabase.version
-        assertEquals(4, ver) // 1 -> 2 -> 3 -> 4 chained
+        assertEquals(5, ver) // 1 -> 2 -> 3 -> 4 -> 5 chained
         assertEquals("", dao.allFinance().single().sourceId)
         db.close()
     }
@@ -130,7 +130,7 @@ class MigrationTest {
         assertTrue(fin.all { it.sourceId == "" && it.importBatch == "" })
         assertEquals(1, dao.allBudgets().size)
         assertNull(dao.lastImportBatch())
-        assertEquals(4, db.openHelper.readableDatabase.version)
+        assertEquals(5, db.openHelper.readableDatabase.version)
         db.close()
     }
 
@@ -184,7 +184,7 @@ class MigrationTest {
         assertEquals("پروژهٔ ۱.۲", dao.allProjects().single().name)
         assertEquals("کار قدیمی", dao.allTasks().single().title)
         val f = dao.allFinance().single(); assertEquals(12_000_000L, f.amount); assertEquals("site:1", f.sourceId); assertEquals("b1", f.importBatch)
-        assertEquals(4, db.openHelper.readableDatabase.version)
+        assertEquals(5, db.openHelper.readableDatabase.version)
         assertTrue(dao.allResearch().isEmpty() && dao.allResearchSources().isEmpty() && dao.allResearchFindings().isEmpty())
         val rid = dao.insertResearch(ResearchRun(projectId = 5, type = "initial"))
         dao.insertSources(listOf(
@@ -210,8 +210,56 @@ class MigrationTest {
             e["indices"]?.jsonArray?.forEach { i -> assertTrue("index on $t", src.contains(i.jsonObject["createSql"]!!.jsonPrimitive.content.replace("\${TABLE_NAME}", t))) }
         }
         // the 3 -> 4 migration only creates; it never touches existing tables
-        val m = src.substringAfter("MIGRATION_3_4").substringBefore("MIGRATIONS")
+        val m = src.substringAfter("MIGRATION_3_4").substringBefore("MIGRATION_4_5")
         assertFalse(m.contains("ALTER TABLE") || m.contains("DROP") || m.contains("DELETE") || m.contains("UPDATE "))
+        assertFalse("never destructive", src.contains("fallbackToDestructiveMigration"))
+    }
+
+    /** Builds a REAL 1.5.0 (schema 4) database with one research, then opens it with 1.5.1 (version 5 + MIGRATION_4_5). */
+    private fun createV4(name: String): File {
+        val file = ctx.getDatabasePath(name).apply { parentFile?.mkdirs(); delete() }
+        val db = SQLiteDatabase.openOrCreateDatabase(file, null)
+        val s4 = schema(4)
+        for (e in s4["entities"]!!.jsonArray) {
+            val o = e.jsonObject; val t = o["tableName"]!!.jsonPrimitive.content
+            db.execSQL(o["createSql"]!!.jsonPrimitive.content.replace("\${TABLE_NAME}", t))
+            o["indices"]?.jsonArray?.forEach { i -> db.execSQL(i.jsonObject["createSql"]!!.jsonPrimitive.content.replace("\${TABLE_NAME}", t)) }
+        }
+        s4["setupQueries"]!!.jsonArray.forEach { db.execSQL(it.jsonPrimitive.content) }
+        db.execSQL("INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '${s4["identityHash"]!!.jsonPrimitive.content}')")
+        db.execSQL("INSERT INTO radar_research (id, type, question, focus, status, queriesJson, summary, pathJson, contradictionsJson, warningsJson, error, sentJson, fingerprint, sourceCount, createdAt, finishedAt) VALUES (11, 'quick', 'موضوع قدیمی', '', 'DONE', '[]', 'خلاصه', '[]', '[]', '[]', '', '', 'fp', 2, 1000, 2000)")
+        db.version = 4
+        db.close()
+        return file
+    }
+
+    @Test fun migrate4to5KeepsResearchAndAddsQa() = runBlocking {
+        createV4("mig-test-v4.db")
+        val db = Room.databaseBuilder(ctx, RadarDb::class.java, "mig-test-v4.db").addMigrations(*RadarDb.MIGRATIONS).allowMainThreadQueries().build()
+        val dao = db.dao()
+        val r = dao.allResearch().single()
+        assertEquals(11L, r.id)
+        assertEquals("موضوع قدیمی", r.question)
+        assertEquals("خلاصه", r.summary)
+        assertEquals("", r.directAnswer)
+        assertEquals("", r.confidence)
+        assertEquals("[]", r.followUpsJson)
+        assertEquals(5, db.openHelper.readableDatabase.version)
+        assertTrue(dao.allQa().isEmpty())
+        dao.insertQa(ResearchQa(researchId = 11, question = "چرا؟", answer = "چون منابع همین گزارش می‌گویند.", createdAt = 3000))
+        assertEquals(1, dao.allQa().size)
+        db.close()
+    }
+
+    @Test fun migrationSqlMatchesExportedSchema5() {
+        val s5 = schema(5)
+        val src = listOf(File("src/main/java/com/kasbokar/radar/data/Db.kt"), File("app/src/main/java/com/kasbokar/radar/data/Db.kt")).first { it.exists() }.readText()
+        val qa = s5["entities"]!!.jsonArray.map { it.jsonObject }.first { it["tableName"]!!.jsonPrimitive.content == "radar_research_qa" }
+        assertTrue("CREATE TABLE radar_research_qa must equal Room's", src.contains(qa["createSql"]!!.jsonPrimitive.content.replace("\${TABLE_NAME}", "radar_research_qa")))
+        qa["indices"]?.jsonArray?.forEach { i -> assertTrue("index on qa", src.contains(i.jsonObject["createSql"]!!.jsonPrimitive.content.replace("\${TABLE_NAME}", "radar_research_qa"))) }
+        val m = src.substringAfter("MIGRATION_4_5").substringBefore("MIGRATIONS")
+        assertFalse(m.contains("DROP") || m.contains("DELETE") || m.contains("UPDATE "))
+        assertTrue(m.contains("ALTER TABLE `radar_research` ADD COLUMN"))
         assertFalse("never destructive", src.contains("fallbackToDestructiveMigration"))
     }
 }

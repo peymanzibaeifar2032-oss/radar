@@ -283,6 +283,8 @@ fun ResearchDetailScreen(vm: RadarViewModel, nav: NavHostController, id: Long) {
     val r = runs.firstOrNull { it.id == id } ?: run { Column { RTopBar("تحقیق", { nav.popBackStack() }); EmptyState(Icons.Rounded.SearchOff, "این تحقیق پیدا نشد", "شاید حذف شده باشد.") }; return }
     val sources = allSources.filter { it.researchId == id }.sortedByDescending { it.relevance }
     val findings = allFindings.filter { it.researchId == id }
+    val allQa by vm.researchQa.collectAsStateWithLifecycle()
+    val qa = allQa.filter { it.researchId == id }
     val project = projects.firstOrNull { it.id == r.projectId }
     val openUrl = rememberOpenUrl(vm)
     var filter by remember { mutableStateOf("all") }
@@ -310,6 +312,17 @@ fun ResearchDetailScreen(vm: RadarViewModel, nav: NavHostController, id: Long) {
             IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Rounded.DeleteOutline, "حذف تحقیق", tint = P.text) }
         }
         ScreenList {
+            if (r.directAnswer.isNotBlank()) item {
+                val confColor = when (r.confidence) { "بالا" -> P.emerald; "پایین" -> P.coral; else -> P.amber }
+                GlassCard(Modifier.fillMaxWidth().padding(top = 4.dp).testTag("directAnswer"), accent = confColor, padding = 12.dp) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("جواب مستقیم", style = MaterialTheme.typography.titleSmall, color = P.text, modifier = Modifier.weight(1f))
+                        if (r.confidence.isNotBlank()) Pill(r.confidence, confColor)
+                    }
+                    Text(r.directAnswer, style = MaterialTheme.typography.bodyMedium, color = P.text, modifier = Modifier.padding(top = 6.dp))
+                    if (r.confidenceReason.isNotBlank()) Text(r.confidenceReason, style = MaterialTheme.typography.labelSmall, color = P.textDim, modifier = Modifier.padding(top = 4.dp))
+                }
+            }
             item {
                 HeroCard(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -364,6 +377,25 @@ fun ResearchDetailScreen(vm: RadarViewModel, nav: NavHostController, id: Long) {
             if (sources.isNotEmpty()) item { SectionHeader("منابع (${Fa.num(shownSources.size)})", Icons.Rounded.Link, P.cyan) }
             items(shownSources, key = { "s" + it.id }) { s -> SourceCard(s, openUrl, vm) }
             if (q.isNotEmpty() && shownFindings.isEmpty() && shownSources.isEmpty()) item { EmptyState(Icons.Rounded.SearchOff, "چیزی پیدا نشد", "کلمهٔ دیگری امتحان کن یا فیلتر را «همه» کن.") }
+            if (r.status == ResearchStatus.DONE || r.status == ResearchStatus.PARTIAL) item {
+                var qText by remember { mutableStateOf("") }
+                var busy by remember { mutableStateOf(false) }
+                val chips = (qa.lastOrNull()?.let { ResearchRequestBuilder.decodeList(it.suggestionsJson) } ?: ResearchRequestBuilder.decodeList(r.followUpsJson)).filter { it.isNotBlank() }.distinct().take(4)
+                SectionHeader("سؤال بعدی بپرس", Icons.Rounded.Forum, P.cyan)
+                GlassCard(Modifier.fillMaxWidth().padding(top = 4.dp).testTag("followup"), padding = 12.dp) {
+                    qa.forEach { turn ->
+                        Text("پرسیدی: ${turn.question}", style = MaterialTheme.typography.labelSmall, color = P.textDim)
+                        Text(turn.answer, style = MaterialTheme.typography.bodySmall, color = P.text, modifier = Modifier.padding(bottom = 8.dp, top = 2.dp))
+                    }
+                    RField("سؤال بعدی بپرس", qText, { qText = it.take(500) }, singleLine = false, minLines = 2)
+                    chips.forEach { c -> TextButton(onClick = { qText = c }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text(c, style = MaterialTheme.typography.labelSmall, color = P.cyan) } }
+                    Button(onClick = {
+                        val q = qText.trim(); if (q.length < 3 || busy) return@Button
+                        busy = true
+                        vm.askFollowup(r.id, q) { busy = false; if (it != null) qText = "" }
+                    }, enabled = !busy && qText.trim().length >= 3, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { Text(if (busy) "در حال پاسخ…" else "بپرس") }
+                }
+            }
             if (r.status == ResearchStatus.DONE || r.status == ResearchStatus.PARTIAL) item {
                 SectionHeader("ادامهٔ تحقیق", Icons.Rounded.ManageSearch, P.violetSoft)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -168,7 +168,7 @@ class Repo(private val ctx: Context, val db: RadarDb, val settings: SettingsStor
         projects = dao.allProjects(), tasks = dao.allTasks(), opportunities = dao.allOpportunities(), memory = dao.allMemory(),
         finance = dao.allFinance(), goals = dao.allGoals(), decisions = dao.allDecisions(), activity = dao.allActivity(),
         budgets = dao.allBudgets(), settings = settings.exportMap(),
-        research = dao.allResearch(), researchSources = dao.allResearchSources(), researchFindings = dao.allResearchFindings(),
+        research = dao.allResearch(), researchSources = dao.allResearchSources(), researchFindings = dao.allResearchFindings(), researchQa = dao.allQa(),
     )
 
     fun backupDir(): File = File(ctx.filesDir, "backups").apply { mkdirs() }
@@ -187,9 +187,9 @@ class Repo(private val ctx: Context, val db: RadarDb, val settings: SettingsStor
         db.withTransaction {
             dao.clearActivity(); dao.clearTasks(); dao.clearProjects(); dao.clearOpportunities(); dao.clearMemory()
             dao.clearFinance(); dao.clearGoals(); dao.clearDecisions(); dao.clearBudgets()
-            dao.clearResearchFindings(); dao.clearResearchSources(); dao.clearResearch()
+            dao.clearQa(); dao.clearResearchFindings(); dao.clearResearchSources(); dao.clearResearch()
             dao.insertBudgets(data.budgets)
-            dao.insertResearchRuns(data.research); dao.insertResearchSources(data.researchSources); dao.insertResearchFindings(data.researchFindings)
+            dao.insertResearchRuns(data.research); dao.insertResearchSources(data.researchSources); dao.insertResearchFindings(data.researchFindings); dao.insertQas(data.researchQa)
             dao.insertProjects(data.projects); dao.insertTasks(data.tasks); dao.insertOpportunities(data.opportunities)
             dao.insertMemory(data.memory); dao.insertFinance(data.finance); dao.insertGoals(data.goals)
             dao.insertDecisions(data.decisions); dao.insertActivity(data.activity)

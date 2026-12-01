@@ -82,6 +82,13 @@ interface RadarDao {
     @Insert suspend fun insertResearch(r: ResearchRun): Long
     @Update suspend fun updateResearch(r: ResearchRun)
     @Query("DELETE FROM radar_research WHERE id = :id") suspend fun deleteResearchRow(id: Long)
+    @Query("SELECT * FROM radar_research_qa WHERE researchId = :rid ORDER BY createdAt ASC") fun qaFor(rid: Long): kotlinx.coroutines.flow.Flow<List<ResearchQa>>
+    @Query("SELECT * FROM radar_research_qa") suspend fun allQa(): List<ResearchQa>
+    @Query("SELECT * FROM radar_research_qa ORDER BY createdAt ASC") fun allQaFlow(): kotlinx.coroutines.flow.Flow<List<ResearchQa>>
+    @Insert suspend fun insertQa(q: ResearchQa): Long
+    @Insert suspend fun insertQas(l: List<ResearchQa>)
+    @Query("DELETE FROM radar_research_qa") suspend fun clearQa()
+    @Query("DELETE FROM radar_research_qa WHERE researchId = :rid") suspend fun deleteQaFor(rid: Long)
     @Query("UPDATE radar_research SET status = 'FAILED', error = :error, finishedAt = :now WHERE status = 'RUNNING' AND createdAt < :before") suspend fun failStaleResearch(before: Long, now: Long, error: String): Int
     @Query("SELECT * FROM radar_research_sources ORDER BY relevance DESC") fun researchSources(): Flow<List<ResearchSource>>
     @Query("SELECT * FROM radar_research_sources") suspend fun allResearchSources(): List<ResearchSource>
@@ -135,8 +142,8 @@ interface RadarDao {
 }
 
 @Database(
-    entities = [Project::class, Task::class, Opportunity::class, MemoryItem::class, FinanceRecord::class, Goal::class, Decision::class, Activity::class, Budget::class, ResearchRun::class, ResearchSource::class, ResearchFinding::class],
-    version = 4, exportSchema = true,
+    entities = [Project::class, Task::class, Opportunity::class, MemoryItem::class, FinanceRecord::class, Goal::class, Decision::class, Activity::class, Budget::class, ResearchRun::class, ResearchSource::class, ResearchFinding::class, ResearchQa::class],
+    version = 5, exportSchema = true,
 )
 abstract class RadarDb : RoomDatabase() {
     abstract fun dao(): RadarDao
@@ -192,6 +199,21 @@ abstract class RadarDb : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_radar_research_findings_projectId` ON `radar_research_findings` (`projectId`)")
             }
         }
-        val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+        /**
+         * 1.5.0 (schema 4) → 1.5.1 (schema 5). Additive only: four new columns on radar_research
+         * (empty defaults) and a new Q&A table. No existing column is changed or dropped.
+         */
+        val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `radar_research` ADD COLUMN `directAnswer` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `radar_research` ADD COLUMN `confidence` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `radar_research` ADD COLUMN `confidenceReason` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `radar_research` ADD COLUMN `followUpsJson` TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `radar_research_qa` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `researchId` INTEGER NOT NULL, `question` TEXT NOT NULL, `answer` TEXT NOT NULL, `sourceRefsJson` TEXT NOT NULL, `suggestionsJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_radar_research_qa_researchId` ON `radar_research_qa` (`researchId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_radar_research_qa_createdAt` ON `radar_research_qa` (`createdAt`)")
+            }
+        }
+        val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
     }
 }
