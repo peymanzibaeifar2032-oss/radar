@@ -120,6 +120,8 @@ private fun saveToGallery(ctx: Context, path: String): Boolean = runCatching {
     true
 }.getOrDefault(false)
 
+val STENCIL_RE = Regex("اسکیچ|اسکچ|استنسیل|استنسل|خط[\\s‌]?کشی|لاین[\\s‌]?آرت|طرح خطی|تریس|stencil|sketch|outline|line[\\s-]?art|trace", RegexOption.IGNORE_CASE)
+val GEN_RE = Regex("(بساز|بکش|طراحی کن|طراحی بکن|draw|generate).{0,30}(طرح|تاتو|تصویر|عکس|لوگو|نقاشی)|(طرح|تاتو|تصویر|لوگو|نقاشی).{0,30}(بساز|بکش|طراحی کن|draw|generate)", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 const val NET_ERR = "⚠️ اینترنت قطع شد؛ دوباره امتحان کن"
 const val NET_RETRY = "\u0000net"
 fun isNetErr(m: String?): Boolean = m != null && (m == NET_ERR || m.contains("server") && m.contains("تأخیر") || Regex("Unable to resolve|connection abort|failed to connect|timeout|timed out|ECONN|network|unreachable|reset by peer|Software caused|connection closed|stream was reset", RegexOption.IGNORE_CASE).containsMatchIn(m) || m.contains("سرور دیر جواب داد"))
@@ -136,6 +138,7 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var imgMode by remember { mutableStateOf(false) }
+    var stencilMode by remember { mutableStateOf(false) }
     var webMode by remember { mutableStateOf(false) }
     var pendingImgs by remember { mutableStateOf(listOf<String>()) }
     var pendingFiles by remember { mutableStateOf(listOf<ChatFile>()) }
@@ -203,10 +206,23 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
         val title = if (cur.msgs.isEmpty()) (text.ifBlank { "عکس" }).take(32) else cur.title
         var t = cur.copy(title = title, msgs = cur.msgs + ChatMsg("user", text, imgs, files.map { it.name }, fileData = files))
         val idx = t.msgs.size
-        t = t.copy(msgs = t.msgs + ChatMsg("assistant", if (imgMode && !voice) "در حال ساخت طرح… 🎨" else "")); cur = t
+        val sIntent = !voice && !imgMode && STENCIL_RE.containsMatchIn(text)
+        val srcImg = if (!voice && (stencilMode || sIntent)) (imgs.firstOrNull() ?: cur.msgs.asReversed().firstNotNullOfOrNull { it.images.firstOrNull() ?: it.genImage }) else null
+        val doStencil = srcImg != null
+        val noImgForStencil = !voice && stencilMode && srcImg == null
+        val doGen = !voice && !doStencil && !noImgForStencil && (imgMode || (imgs.isEmpty() && GEN_RE.containsMatchIn(text)))
+        t = t.copy(msgs = t.msgs + ChatMsg("assistant", if (doStencil) "در حال ساخت استنسیل… ✏️" else if (doGen) "در حال ساخت طرح… 🎨" else "")); cur = t
         var answer: ChatMsg
         try {
-            if (imgMode && !voice) {
+            if (doStencil) {
+                val gp = withContext(Dispatchers.IO) { ChatStore.grayPayload(srcImg!!) } ?: throw ChatException("عکس خوانده نشد؛ دوباره پیوستش کن.", 0)
+                val r = c.post("stencil", buildJsonObject { put("w", gp.first); put("h", gp.second); put("gray", gp.third) })
+                val path = r["image"]?.jsonPrimitive?.contentOrNull?.let { withContext(Dispatchers.IO) { ChatStore.saveDataUrl(ctx, it, "st") } }
+                answer = if (path != null) ChatMsg("assistant", "استنسیل آماده است ✨\nخطوط اصلی پررنگ، دور سایه‌ها خط، و تیرگی‌ها با نقطه‌چین (هرچه تیره‌تر، نقطه‌ها متراکم‌تر). می‌توانی ذخیره‌اش کنی و روی کاغذ استنسیل چاپ کنی.", genImage = path, provider = "استنسیل (بدون هوش مصنوعی)")
+                         else ChatMsg("assistant", "⚠️ استنسیل ساخته نشد.", err = true)
+            } else if (noImgForStencil) {
+                answer = ChatMsg("assistant", "📎 اول عکس را پیوست کن (گالری یا دوربین)، بعد دوباره بفرست تا استنسیلش را بسازم.")
+            } else if (doGen) {
                 val body = buildJsonObject { put("prompt", text); put("mode", "tattoo"); if (imgs.isNotEmpty()) putJsonArray("images") { imgs.mapNotNull { ChatStore.dataUrl(it) }.forEach { add(it) } } }
                 val r = c.post("image", body)
                 val path = r["image"]?.jsonPrimitive?.contentOrNull?.let { withContext(Dispatchers.IO) { ChatStore.saveDataUrl(ctx, it, "g") } }
@@ -380,6 +396,7 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
                 }
             }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(selected = stencilMode, onClick = { stencilMode = !stencilMode }, label = { Text("✏️ استنسیل / اسکیچ") })
                 FilterChip(selected = imgMode, onClick = { imgMode = !imgMode }, label = { Text("🎨 طرح تاتو بساز / اصلاح کن") })
                 FilterChip(selected = webMode, onClick = { webMode = !webMode }, label = { Text("🌐 جست‌وجوی وب") })
                 AssistChip(onClick = { if (!hasMic()) micPerm.launch(Manifest.permission.RECORD_AUDIO) else if (paired) startVoice() }, label = { Text("🎙️ مکالمه صوتی") })
@@ -397,7 +414,7 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
                         DropdownMenuItem(text = { Text("فایل (PDF، متن، Word…)") }, onClick = { menu = false; pickFile.launch(arrayOf("*/*")) })
                     }
                 }
-                OutlinedTextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text(if (imgMode) "طرح رو توصیف کن (برای اصلاح، اسکیچ رو پیوست کن)…" else if (pendingImgs.isNotEmpty() || pendingFiles.isNotEmpty()) "توضیح یا سؤالت درباره‌ی پیوست‌ها…" else "هر چی می‌خوای بپرس…") }, maxLines = 5, shape = RoundedCornerShape(22.dp))
+                OutlinedTextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text(if (stencilMode) "عکس را پیوست کن و بنویس چه استنسیلی می‌خواهی…" else if (imgMode) "طرح رو توصیف کن (برای اصلاح، اسکیچ رو پیوست کن)…" else if (pendingImgs.isNotEmpty() || pendingFiles.isNotEmpty()) "توضیح یا سؤالت درباره‌ی پیوست‌ها…" else "هر چی می‌خوای بپرس…") }, maxLines = 5, shape = RoundedCornerShape(22.dp))
                 IconButton(onClick = {
                     if (!hasMic()) { micPerm.launch(Manifest.permission.RECORD_AUDIO); return@IconButton }
                     if (!recording) { runCatching { recorder.start(); recording = true }.onFailure { vm.toast("میکروفون در دسترس نیست.") } }
