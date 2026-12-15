@@ -254,7 +254,7 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
         }
         busy = false
         if (answer.err && isNetErr(answer.content)) {
-            cur = cur.copy(msgs = cur.msgs.take(idx - 1)); threads = threads // drop the failed turn; caller retries
+            // keep the failed turn visible; caller decides retry or final message
             return NET_RETRY
         }
         persist(cur.copy(msgs = cur.msgs.take(idx) + answer))
@@ -269,7 +269,7 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
         for (attempt in 0..2) {
             val r = sendOnce(text, imgs, files, voice, onSentence)
             if (r !== NET_RETRY) { out = r; break }
-            delay(1200L * (attempt + 1))
+            if (attempt < 2) { cur = cur.copy(msgs = cur.msgs.dropLast(2)); delay(1200L * (attempt + 1)) }
         }
         if (out === NET_RETRY) { markNetFail(); out = null }
         return out
