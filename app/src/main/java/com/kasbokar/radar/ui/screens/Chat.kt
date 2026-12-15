@@ -124,6 +124,10 @@ val STENCIL_RE = Regex("اسکیچ|اسکچ|استنسیل|استنسل|خط[\\s
 val GEN_RE = Regex("(بساز|بکش|طراحی کن|طراحی بکن|draw|generate).{0,30}(طرح|تاتو|تصویر|عکس|لوگو|نقاشی)|(طرح|تاتو|تصویر|لوگو|نقاشی).{0,30}(بساز|بکش|طراحی کن|draw|generate)", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 const val NET_ERR = "⚠️ اینترنت قطع شد؛ دوباره امتحان کن"
 const val NET_RETRY = "\u0000net"
+const val STENCIL_SLOW = "ساخت استنسیل طول کشید؛ دوباره امتحان کن."
+const val STOPPED = "⚠️ ساخت متوقف شد؛ دوباره امتحان کن."
+/** Older versions could leave a "در حال ساخت…" bubble forever; turn it into an error with a retry button. */
+fun repairStuck(ts: List<ChatThread>): List<ChatThread> = ts.map { th -> th.copy(msgs = th.msgs.map { m -> if (m.role == "assistant" && m.genImage == null && !m.err && m.content.startsWith("در حال ساخت")) m.copy(content = STOPPED, err = true) else m }) }
 fun isNetErr(m: String?): Boolean = m != null && (m == NET_ERR || m.contains("server") && m.contains("تأخیر") || Regex("Unable to resolve|connection abort|failed to connect|timeout|timed out|ECONN|network|unreachable|reset by peer|Software caused|connection closed|stream was reset", RegexOption.IGNORE_CASE).containsMatchIn(m) || m.contains("سرور دیر جواب داد"))
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -133,7 +137,7 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
     val scope = rememberCoroutineScope()
     val s by vm.settings.collectAsStateWithLifecycle()
     val paired by vm.researchPaired.collectAsStateWithLifecycle()
-    var threads by remember { mutableStateOf(ChatStore.load(ctx)) }
+    var threads by remember { mutableStateOf(repairStuck(ChatStore.load(ctx))) }
     var cur by remember { mutableStateOf(threads.firstOrNull() ?: ChatThread(System.currentTimeMillis(), "گفتگوی جدید", emptyList())) }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -216,15 +220,16 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
         try {
             if (doStencil) {
                 val gp = withContext(Dispatchers.IO) { ChatStore.grayPayload(srcImg!!) } ?: throw ChatException("عکس خوانده نشد؛ دوباره پیوستش کن.", 0)
-                val r = c.post("stencil", buildJsonObject { put("w", gp.first); put("h", gp.second); put("gray", gp.third) })
+                val r = c.postHard("stencil", buildJsonObject { put("w", gp.first); put("h", gp.second); put("gray", gp.third) }, 80_000, STENCIL_SLOW)
                 val path = r["image"]?.jsonPrimitive?.contentOrNull?.let { withContext(Dispatchers.IO) { ChatStore.saveDataUrl(ctx, it, "st") } }
-                answer = if (path != null) ChatMsg("assistant", "استنسیل آماده است ✨\nخطوط اصلی پررنگ، دور سایه‌ها خط، و تیرگی‌ها با نقطه‌چین (هرچه تیره‌تر، نقطه‌ها متراکم‌تر). می‌توانی ذخیره‌اش کنی و روی کاغذ استنسیل چاپ کنی.", genImage = path, provider = "استنسیل (بدون هوش مصنوعی)")
+                val ai = r["provider"]?.jsonPrimitive?.contentOrNull == "ai-stencil"
+                answer = if (path != null) ChatMsg("assistant", "استنسیل آماده است ✨\nخطوط تمیز، همه‌ی سایه‌ها نقطه‌چین (هرچه تیره‌تر، نقطه‌ها پرتراکم‌تر) و فقط تیره‌ترین جاها سیاه. می‌توانی ذخیره‌اش کنی و روی کاغذ استنسیل چاپ کنی.", genImage = path, provider = if (ai) "استنسیل نقطه‌ای (هوش مصنوعی)" else "استنسیل (بدون هوش مصنوعی)")
                          else ChatMsg("assistant", "⚠️ استنسیل ساخته نشد.", err = true)
             } else if (noImgForStencil) {
                 answer = ChatMsg("assistant", "📎 اول عکس را پیوست کن (گالری یا دوربین)، بعد دوباره بفرست تا استنسیلش را بسازم.")
             } else if (doGen) {
                 val body = buildJsonObject { put("prompt", text); put("mode", "tattoo"); if (imgs.isNotEmpty()) putJsonArray("images") { imgs.mapNotNull { ChatStore.dataUrl(it) }.forEach { add(it) } } }
-                val r = c.post("image", body)
+                val r = c.postHard("image", body, 130_000, "ساخت طرح طول کشید؛ دوباره امتحان کن.")
                 val path = r["image"]?.jsonPrimitive?.contentOrNull?.let { withContext(Dispatchers.IO) { ChatStore.saveDataUrl(ctx, it, "g") } }
                 answer = if (path != null) ChatMsg("assistant", if (imgs.isNotEmpty()) "طرح اصلاح‌شده آماده است ✨" else "طرح آماده است ✨", genImage = path, provider = r["provider"]?.jsonPrimitive?.contentOrNull)
                          else ChatMsg("assistant", "⚠️ تصویر ساخته نشد.", err = true)
@@ -264,7 +269,12 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
                 emitSentences(true)
                 answer = m
             }
-        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+        } catch (e: CancellationException) {
+            // screen closed mid-request: never leave a stuck "در حال ساخت…" bubble behind
+            if (doStencil || doGen) runCatching { persist(t.copy(msgs = t.msgs.take(idx) + ChatMsg("assistant", STOPPED, err = true))) }
+            busy = false
+            throw e
+        } catch (e: Exception) {
             answer = ChatMsg("assistant", if (isNetErr(e.message) || e is java.io.IOException) NET_ERR else "⚠️ " + (e.message ?: "خطا در ارتباط"), err = true)
             if (e is ChatException && e.code == 401 && e.message?.contains("تأیید") != true) { /* token stays; user can re-login from research */ }
         }
