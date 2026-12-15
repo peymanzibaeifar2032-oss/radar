@@ -5,7 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -129,8 +132,14 @@ class ChatClient(private val server: String, private val token: String) {
         } finally { c.disconnect() }
     }.flowOn(Dispatchers.IO)
 
+    /** Hard wall-clock limit: never waits longer than [hardMs], even if the socket stalls (the blocked IO thread ends at its read timeout). */
+    suspend fun postHard(op: String, body: JsonObject, hardMs: Long, timeoutMsg: String): JsonObject {
+        val d = CoroutineScope(Dispatchers.IO).async { post(op, body) }
+        return withTimeoutOrNull(hardMs) { d.await() } ?: run { d.cancel(); throw ChatException(timeoutMsg, 0) }
+    }
+
     suspend fun post(op: String, body: JsonObject): JsonObject = withContext(Dispatchers.IO) {
-        val c = open(op, if (op == "chat") 50_000 else 120_000)
+        val c = open(op, if (op == "chat") 50_000 else if (op == "stencil") 75_000 else 120_000)
         try {
             c.outputStream.use { it.write(body.toString().toByteArray()) }
             if (c.responseCode != 200) fail(c)
