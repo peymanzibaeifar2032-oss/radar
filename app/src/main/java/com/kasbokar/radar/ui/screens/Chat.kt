@@ -187,7 +187,7 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
     }
 
     /** Sends one turn; returns the answer text (null on error). */
-    suspend fun send(textIn: String, voice: Boolean = false): String? {
+    suspend fun send(textIn: String, voice: Boolean = false, onSentence: ((String) -> Unit)? = null): String? {
         val c = client() ?: run { vm.toast("اول با گوگل وارد شو."); return null }
         val text = textIn.trim(); val imgs = pendingImgs; val files = pendingFiles
         if (text.isEmpty() && imgs.isEmpty() && files.isEmpty()) return null
@@ -206,15 +206,39 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
                          else ChatMsg("assistant", "⚠️ تصویر ساخته نشد.", err = true)
             } else {
                 val body = buildJsonObject { put("messages", historyJson(t.copy(msgs = t.msgs.dropLast(1)), files)); put("voice", voice); if (webMode) put("web", true) }
-                var m = ChatMsg("assistant", ""); var lastUi = 0L
-                c.stream(body).collect { ev ->
-                    ev["p"]?.jsonPrimitive?.contentOrNull?.let { p -> m = m.copy(provider = p, sources = ev["s"]?.jsonArray?.mapNotNull { x -> val o = x.jsonObject; val u = o["url"]?.jsonPrimitive?.contentOrNull; if (u != null && (u.startsWith("https://") || u.startsWith("http://"))) ChatSource(u, o["title"]?.jsonPrimitive?.contentOrNull ?: u) else null } ?: emptyList()) }
-                    ev["d"]?.jsonPrimitive?.contentOrNull?.let { d -> m = m.copy(content = m.content + d) }
-                    if (ev["e"] != null) m = m.copy(content = m.content + "\n\n(پاسخ نیمه‌کاره ماند)")
-                    val now = System.currentTimeMillis()
-                    if (now - lastUi > 60) { lastUi = now; cur = cur.copy(msgs = cur.msgs.take(idx) + m) }
+                var m = ChatMsg("assistant", ""); var lastUi = 0L; var spoken = 0; var streamErr: Exception? = null
+                fun emitSentences(final: Boolean) {
+                    val cb = onSentence ?: return
+                    while (spoken < m.content.length) {
+                        val rest = m.content.substring(spoken); var from = 0; var cut = -1
+                        while (true) { val k = rest.indexOfAny(charArrayOf('.', '!', '?', '؟', '\n'), from); if (k < 0) break; if (rest.substring(0, k + 1).trim().length >= 12) { cut = k + 1; break }; from = k + 1 }
+                        if (cut < 0) { if (final && rest.isNotBlank()) { cb(rest); spoken = m.content.length }; break }
+                        cb(rest.substring(0, cut)); spoken += cut
+                    }
                 }
-                answer = if (m.content.isBlank()) m.copy(content = "⚠️ پاسخی نیامد.", err = true) else m
+                fun metaOf(ev: JsonObject, src: String) = ev[src]?.jsonArray?.mapNotNull { x -> val o = x.jsonObject; val u = o["url"]?.jsonPrimitive?.contentOrNull; if (u != null && (u.startsWith("https://") || u.startsWith("http://"))) ChatSource(u, o["title"]?.jsonPrimitive?.contentOrNull ?: u) else null } ?: emptyList()
+                try {
+                    withTimeout(90_000) {
+                        c.stream(body).collect { ev ->
+                            ev["p"]?.jsonPrimitive?.contentOrNull?.let { p -> m = m.copy(provider = p, sources = metaOf(ev, "s")) }
+                            ev["d"]?.jsonPrimitive?.contentOrNull?.let { d -> m = m.copy(content = m.content + d); emitSentences(false) }
+                            if (ev["e"] != null) m = m.copy(content = m.content + "\n\n(پاسخ نیمه‌کاره ماند)")
+                            val now = System.currentTimeMillis()
+                            if (now - lastUi > 60) { lastUi = now; cur = cur.copy(msgs = cur.msgs.take(idx) + m) }
+                        }
+                    }
+                } catch (e: TimeoutCancellationException) { streamErr = e } catch (e: CancellationException) { throw e } catch (e: Exception) { streamErr = e }
+                val hard = streamErr.let { it is ChatException && it.code in listOf(401, 413, 429) }
+                if (m.content.isBlank() && !hard) {
+                    try {
+                        val r = withTimeout(60_000) { c.post("chat", JsonObject(body.toMutableMap().apply { put("stream", JsonPrimitive(false)) })) }
+                        val txt = r["text"]?.jsonPrimitive?.contentOrNull
+                        if (!txt.isNullOrBlank()) m = m.copy(content = txt, provider = r["provider"]?.jsonPrimitive?.contentOrNull, sources = metaOf(r, "s"))
+                    } catch (e: TimeoutCancellationException) { streamErr = streamErr ?: e } catch (e: CancellationException) { throw e } catch (e: Exception) { streamErr = streamErr ?: e }
+                }
+                if (m.content.isBlank()) { val se = streamErr; throw if (se is ChatException) se else ChatException("سرور دیر جواب داد؛ دوباره امتحان کن.", 0) }
+                emitSentences(true)
+                answer = m
             }
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             answer = ChatMsg("assistant", "⚠️ " + (e.message ?: "خطا در ارتباط"), err = true)
@@ -232,7 +256,7 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
     }
     suspend fun speak(text: String) {
         val plain = stripForSpeech(text); if (plain.isBlank()) return
-        val path = runCatching { client()?.post("tts", buildJsonObject { put("text", plain) })?.get("audio")?.jsonPrimitive?.contentOrNull?.let { withContext(Dispatchers.IO) { ChatStore.saveDataUrl(ctx, it, "tts") } } }.getOrNull()
+        val path = if (ttsFa) null else runCatching { client()?.post("tts", buildJsonObject { put("text", plain) })?.get("audio")?.jsonPrimitive?.contentOrNull?.let { withContext(Dispatchers.IO) { ChatStore.saveDataUrl(ctx, it, "tts") } } }.getOrNull()
         if (path != null) {
             suspendCancellableCoroutine { cont ->
                 val mp = MediaPlayer()
@@ -275,9 +299,12 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
                 val heard = runCatching { transcribe(f) }.getOrDefault("")
                 if (heard.isBlank() || !voiceOn) continue
                 voiceState = "تو: $heard\n\nدارم فکر می‌کنم… 💭"
-                val ans = send(heard, voice = true) ?: continue
-                voiceState = ans.take(300)
-                speak(ans)
+                val q = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+                val speaker = launch { for (sn in q) { runCatching { speak(sn) } } }
+                val ans = send(heard, voice = true) { sn -> q.trySend(sn); voiceState = sn.take(300) }
+                q.close()
+                if (ans == null) { speaker.cancel(); voiceState = cur.msgs.lastOrNull()?.content?.take(200) ?: "⚠️ خطا"; delay(2500); continue }
+                speaker.join()
             }
         }
     }

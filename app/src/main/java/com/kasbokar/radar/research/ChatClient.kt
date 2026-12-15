@@ -77,13 +77,13 @@ object ChatStore {
 }
 
 class ChatClient(private val server: String, private val token: String) {
-    private fun open(op: String): HttpURLConnection {
+    private fun open(op: String, readMs: Int = 120_000): HttpURLConnection {
         val base = server.trim().trimEnd('/')
         require(base.startsWith("https://")) { "server must be https" }
         return (URL("$base/api/radar-research?op=$op").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"; doOutput = true; connectTimeout = 20_000; readTimeout = 120_000
+            requestMethod = "POST"; doOutput = true; connectTimeout = 15_000; readTimeout = readMs
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Authorization", "Bearer $token"); setRequestProperty("Accept-Encoding", "identity")
             setRequestProperty("Accept", if (op == "chat") "text/event-stream" else "application/json")
         }
     }
@@ -94,7 +94,7 @@ class ChatClient(private val server: String, private val token: String) {
     }
     /** Server-sent events of the chat answer: {p,s} meta, {d} text deltas, {e} cut, {done}. */
     fun stream(body: JsonObject): Flow<JsonObject> = flow {
-        val c = open("chat")
+        val c = open("chat", 30_000)
         try {
             c.outputStream.use { it.write(body.toString().toByteArray()) }
             if (c.responseCode != 200) fail(c)
@@ -109,7 +109,7 @@ class ChatClient(private val server: String, private val token: String) {
     }.flowOn(Dispatchers.IO)
 
     suspend fun post(op: String, body: JsonObject): JsonObject = withContext(Dispatchers.IO) {
-        val c = open(op)
+        val c = open(op, if (op == "chat") 50_000 else 120_000)
         try {
             c.outputStream.use { it.write(body.toString().toByteArray()) }
             if (c.responseCode != 200) fail(c)
