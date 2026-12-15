@@ -27,10 +27,12 @@ import java.net.URL
     val fileNames: List<String> = emptyList(),
     val genImage: String? = null,                 // local png/jpg path of a generated design
     val provider: String? = null,
+    val fileData: List<ChatFile> = emptyList(),
     val sources: List<ChatSource> = emptyList(),
     val err: Boolean = false,
 )
 @Serializable data class ChatThread(val id: Long, val title: String, val msgs: List<ChatMsg>)
+@Serializable
 data class ChatFile(val name: String, val mime: String, val b64: String)
 
 class ChatException(message: String, val code: Int) : Exception(message)

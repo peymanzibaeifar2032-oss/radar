@@ -59,7 +59,7 @@ fun RadarRoot(vm: RadarViewModel, locked: Boolean, onUnlock: () -> Unit) {
             containerColor = Color.Transparent,
             snackbarHost = { SnackbarHost(snack) { Snackbar(it, containerColor = P.surface2, contentColor = P.text, shape = RoundedCornerShape(14.dp)) } },
             bottomBar = { if (topLevel) BottomBar(route) { r -> nav.navigate(r) { popUpTo("home") { saveState = true }; launchSingleTop = true; restoreState = true } } },
-            floatingActionButton = { if (topLevel) CaptureFab { capture = true } },
+            floatingActionButton = { if (topLevel && route != "chat") CaptureFab { capture = true } },
             contentWindowInsets = WindowInsets(0),
         ) { pad ->
             Box(Modifier.padding(pad)) { RadarNavHost(nav, vm) }

@@ -120,6 +120,10 @@ private fun saveToGallery(ctx: Context, path: String): Boolean = runCatching {
     true
 }.getOrDefault(false)
 
+const val NET_ERR = "⚠️ اینترنت قطع شد؛ دوباره امتحان کن"
+const val NET_RETRY = "\u0000net"
+fun isNetErr(m: String?): Boolean = m != null && (m == NET_ERR || m.contains("server") && m.contains("تأخیر") || Regex("Unable to resolve|connection abort|failed to connect|timeout|timed out|ECONN|network|unreachable|reset by peer|Software caused|connection closed|stream was reset", RegexOption.IGNORE_CASE).containsMatchIn(m) || m.contains("سرور دیر جواب داد"))
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
@@ -187,13 +191,17 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
     }
 
     /** Sends one turn; returns the answer text (null on error). */
-    suspend fun send(textIn: String, voice: Boolean = false, onSentence: ((String) -> Unit)? = null): String? {
-        val c = client() ?: run { vm.toast("اول با گوگل وارد شو."); return null }
-        val text = textIn.trim(); val imgs = pendingImgs; val files = pendingFiles
-        if (text.isEmpty() && imgs.isEmpty() && files.isEmpty()) return null
+    fun markNetFail() {
+        val msgs = cur.msgs.toMutableList()
+        val i = msgs.indexOfLast { it.role == "assistant" }
+        if (i >= 0) { msgs[i] = msgs[i].copy(content = "⚠️ اینترنت قطع شد؛ دوباره امتحان کن", err = true, provider = "netfail"); persist(cur.copy(msgs = msgs)) }
+    }
+
+    suspend fun sendOnce(text: String, imgs: List<String>, files: List<ChatFile>, voice: Boolean, onSentence: ((String) -> Unit)?): String? {
+        val c = client() ?: return null
         busy = true; input = ""; pendingImgs = emptyList(); pendingFiles = emptyList()
         val title = if (cur.msgs.isEmpty()) (text.ifBlank { "عکس" }).take(32) else cur.title
-        var t = cur.copy(title = title, msgs = cur.msgs + ChatMsg("user", text, imgs, files.map { it.name }))
+        var t = cur.copy(title = title, msgs = cur.msgs + ChatMsg("user", text, imgs, files.map { it.name }, fileData = files))
         val idx = t.msgs.size
         t = t.copy(msgs = t.msgs + ChatMsg("assistant", if (imgMode && !voice) "در حال ساخت طرح… 🎨" else "")); cur = t
         var answer: ChatMsg
@@ -241,13 +249,33 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
                 answer = m
             }
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
-            answer = ChatMsg("assistant", "⚠️ " + (e.message ?: "خطا در ارتباط"), err = true)
+            answer = ChatMsg("assistant", if (isNetErr(e.message) || e is java.io.IOException) NET_ERR else "⚠️ " + (e.message ?: "خطا در ارتباط"), err = true)
             if (e is ChatException && e.code == 401 && e.message?.contains("تأیید") != true) { /* token stays; user can re-login from research */ }
         }
-        persist(cur.copy(msgs = cur.msgs.take(idx) + answer))
         busy = false
+        if (answer.err && isNetErr(answer.content)) {
+            cur = cur.copy(msgs = cur.msgs.take(idx - 1)); threads = threads // drop the failed turn; caller retries
+            return NET_RETRY
+        }
+        persist(cur.copy(msgs = cur.msgs.take(idx) + answer))
         return if (answer.err) null else answer.content
     }
+
+    suspend fun send(textIn: String, voice: Boolean = false, onSentence: ((String) -> Unit)? = null): String? {
+        val c = client() ?: run { vm.toast("اول با گوگل وارد شو."); return null }
+        val text = textIn.trim(); val imgs = pendingImgs; val files = pendingFiles
+        if (text.isEmpty() && imgs.isEmpty() && files.isEmpty()) return null
+        var out: String? = null
+        for (attempt in 0..2) {
+            val r = sendOnce(text, imgs, files, voice, onSentence)
+            if (r !== NET_RETRY) { out = r; break }
+            delay(1200L * (attempt + 1))
+        }
+        if (out === NET_RETRY) { markNetFail(); out = null }
+        return out
+    }
+
+    /** Marks the last failed answer as a network failure (friendly text + retry button). */
 
     suspend fun transcribe(f: File): String {
         val c = client() ?: return ""
@@ -335,7 +363,10 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
                         Text("هر سؤالی داری بپرس، عکس یا اسکیچ تاتو بفرست، فایل بده،\nبا «🎨 طرح تاتو» طرح بساز و اصلاح کن،\nیا با «🎙️ مکالمه صوتی» حرف بزن.", lineHeight = 26.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
                     }
                 }
-                itemsIndexed(cur.msgs) { _, m -> Bubble(m, ctx, vm) }
+                itemsIndexed(cur.msgs) { i, m ->
+                    val prev = cur.msgs.getOrNull(i - 1)
+                    Bubble(m, ctx, vm, onRetry = if (m.err && prev?.role == "user" && !busy) ({ scope.launch { val keep = cur; persist(cur.copy(msgs = cur.msgs.filterIndexed { k, _ -> k != i && k != i - 1 })); pendingImgs = prev.images; pendingFiles = prev.fileData; input = prev.content; send(prev.content) } }) else null)
+                }
             }
             if (pendingImgs.isNotEmpty() || pendingFiles.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -353,11 +384,13 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
                 FilterChip(selected = webMode, onClick = { webMode = !webMode }, label = { Text("🌐 جست‌وجوی وب") })
                 AssistChip(onClick = { if (!hasMic()) micPerm.launch(Manifest.permission.RECORD_AUDIO) else if (paired) startVoice() }, label = { Text("🎙️ مکالمه صوتی") })
                 AssistChip(onClick = { runCatching { takePhoto.launch(camUri) }.onFailure { vm.toast("دوربین در دسترس نیست.") } }, label = { Text("📷 دوربین") })
+                AssistChip(onClick = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, label = { Text("🖼️ گالری") })
+                AssistChip(onClick = { pickFile.launch(arrayOf("*/*")) }, label = { Text("📎 فایل") })
             }
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.Bottom) {
                 var menu by remember { mutableStateOf(false) }
                 Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.AttachFile, "پیوست") }
+                    FilledIconButton(onClick = { menu = true }, colors = IconButtonDefaults.filledIconButtonColors(containerColor = Accent, contentColor = Color.White)) { Icon(Icons.Rounded.AttachFile, "پیوست عکس یا فایل", tint = Color.White) }
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem(text = { Text("عکس از گالری") }, onClick = { menu = false; pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
                         DropdownMenuItem(text = { Text("عکس با دوربین") }, onClick = { menu = false; runCatching { takePhoto.launch(camUri) } })
@@ -369,9 +402,9 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
                     if (!hasMic()) { micPerm.launch(Manifest.permission.RECORD_AUDIO); return@IconButton }
                     if (!recording) { runCatching { recorder.start(); recording = true }.onFailure { vm.toast("میکروفون در دسترس نیست.") } }
                     else { recording = false; val f = recorder.stop(); if (f != null) scope.launch { val t = runCatching { transcribe(f) }.getOrElse { vm.toast(it.message ?: "تبدیل صدا ناموفق بود"); "" }; if (t.isNotBlank()) input = (input + " " + t).trim() } }
-                }) { Icon(if (recording) Icons.Rounded.Stop else Icons.Rounded.Mic, "صدا", tint = if (recording) Pink else LocalContentColor.current) }
+                }) { Icon(if (recording) Icons.Rounded.Stop else Icons.Rounded.Mic, "صدا", tint = if (recording) Pink else Color.White) }
                 FilledIconButton(onClick = { scope.launch { send(input) } }, enabled = !busy && paired) {
-                    if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Icon(Icons.Rounded.Send, "ارسال")
+                    if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Icon(Icons.Rounded.Send, "ارسال", tint = Color.White)
                 }
             }
         }
@@ -403,7 +436,7 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
 }
 
 @Composable
-private fun Bubble(m: ChatMsg, ctx: Context, vm: RadarViewModel) {
+private fun Bubble(m: ChatMsg, ctx: Context, vm: RadarViewModel, onRetry: (() -> Unit)? = null) {
     val user = m.role == "user"
     val uri = LocalUriHandler.current
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (user) Arrangement.Start else Arrangement.End) {
@@ -421,7 +454,8 @@ private fun Bubble(m: ChatMsg, ctx: Context, vm: RadarViewModel) {
                     TextButton(onClick = { vm.toast(if (saveToGallery(ctx, p)) "در گالری (Pictures/RADAR) ذخیره شد ✅" else "ذخیره در گالری روی این گوشی ممکن نشد.") }) { Text("⬇️ ذخیره در گالری") }
                 }
                 m.sources.forEachIndexed { i, src -> Text("[${i + 1}] " + src.title, fontSize = 12.sp, color = Color(0xFFA99BFF), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { runCatching { uri.openUri(src.url) } }.padding(top = 3.dp)) }
-                m.provider?.let { Text("⚡ $it", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)) }
+                if (onRetry != null) TextButton(onClick = onRetry) { Text("🔄 دوباره امتحان کن") }
+                m.provider?.takeIf { it != "netfail" }?.let { Text("⚡ $it", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)) }
             }
         }
     }
