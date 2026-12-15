@@ -1,0 +1,396 @@
+package com.kasbokar.radar.ui.screens
+
+import android.Manifest
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.speech.tts.TextToSpeech
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavHostController
+import com.kasbokar.radar.research.*
+import com.kasbokar.radar.ui.RadarViewModel
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+import java.io.File
+import java.util.Locale
+import kotlin.coroutines.resume
+
+private val Accent = Color(0xFF7C5CFF)
+private val Pink = Color(0xFFE0457B)
+
+/** Minimal markdown -> AnnotatedString (headings, bullets, numbered, **bold**, `code`). */
+fun mdText(src: String): AnnotatedString = buildAnnotatedString {
+    var code = false
+    src.lines().forEachIndexed { i, raw ->
+        if (raw.trim().startsWith("```")) { code = !code; return@forEachIndexed }
+        if (i > 0) append("\n")
+        if (code) { withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp)) { append(raw) }; return@forEachIndexed }
+        var line = raw
+        val h = Regex("^#{1,6}\\s+(.*)").find(line)
+        val bullet = Regex("^\\s*[-*•]\\s+(.*)").find(line)
+        if (h != null) { withStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = 17.sp)) { append(h.groupValues[1].replace("**", "")) }; return@forEachIndexed }
+        if (bullet != null) { append("•  "); line = bullet.groupValues[1] }
+        var bold = false
+        line.split("**").forEachIndexed { k, part ->
+            if (k > 0) bold = !bold
+            val segs = part.split("`")
+            segs.forEachIndexed { q, seg ->
+                val st = SpanStyle(fontWeight = if (bold) FontWeight.Bold else null, fontFamily = if (q % 2 == 1) FontFamily.Monospace else null, background = if (q % 2 == 1) Color(0x33000000) else Color.Unspecified)
+                withStyle(st) { append(seg) }
+            }
+        }
+    }
+}
+
+private class Recorder(private val ctx: Context) {
+    private var mr: MediaRecorder? = null
+    val file = File(ctx.cacheDir, "voice.m4a")
+    fun start() {
+        file.delete()
+        mr = (if (Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else @Suppress("DEPRECATION") MediaRecorder()).apply {
+            setAudioSource(MediaRecorder.AudioSource.MIC); setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            setAudioEncoder(MediaRecorder.AudioEncoder.AAC); setAudioSamplingRate(16000); setAudioEncodingBitRate(48000)
+            setOutputFile(file.absolutePath); prepare(); start()
+        }
+    }
+    fun level(): Int = runCatching { mr?.maxAmplitude ?: 0 }.getOrDefault(0)
+    fun stop(): File? { val ok = runCatching { mr?.stop() }.isSuccess; runCatching { mr?.release() }; mr = null; return if (ok && file.length() > 1500) file else null }
+    val active get() = mr != null
+}
+
+private fun loadBmp(path: String) = runCatching { BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = if (File(path).length() > 800_000) 2 else 1 })?.asImageBitmap() }.getOrNull()
+
+private fun saveToGallery(ctx: Context, path: String): Boolean = runCatching {
+    if (Build.VERSION.SDK_INT < 29) return false
+    val png = path.endsWith(".png")
+    val v = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, "radar-tattoo-${System.currentTimeMillis()}" + if (png) ".png" else ".jpg")
+        put(MediaStore.Images.Media.MIME_TYPE, if (png) "image/png" else "image/jpeg")
+        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/RADAR")
+    }
+    val uri = ctx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: return false
+    ctx.contentResolver.openOutputStream(uri)?.use { o -> File(path).inputStream().use { it.copyTo(o) } }
+    true
+}.getOrDefault(false)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val s by vm.settings.collectAsStateWithLifecycle()
+    val paired by vm.researchPaired.collectAsStateWithLifecycle()
+    var threads by remember { mutableStateOf(ChatStore.load(ctx)) }
+    var cur by remember { mutableStateOf(threads.firstOrNull() ?: ChatThread(System.currentTimeMillis(), "گفتگوی جدید", emptyList())) }
+    var input by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var imgMode by remember { mutableStateOf(false) }
+    var webMode by remember { mutableStateOf(false) }
+    var pendingImgs by remember { mutableStateOf(listOf<String>()) }
+    var pendingFiles by remember { mutableStateOf(listOf<ChatFile>()) }
+    var showThreads by remember { mutableStateOf(false) }
+    var recording by remember { mutableStateOf(false) }
+    var voiceOn by remember { mutableStateOf(false) }
+    var voiceState by remember { mutableStateOf("") }
+    var voiceLevel by remember { mutableFloatStateOf(0f) }
+    val recorder = remember { Recorder(ctx) }
+    val list = rememberLazyListState()
+    var tts by remember { mutableStateOf<TextToSpeech?>(null) }
+    var ttsFa by remember { mutableStateOf(false) }
+    var job by remember { mutableStateOf<Job?>(null) }
+    var player by remember { mutableStateOf<MediaPlayer?>(null) }
+
+    DisposableEffect(Unit) {
+        var t: TextToSpeech? = null
+        t = TextToSpeech(ctx) { st -> if (st == TextToSpeech.SUCCESS) { val r = t?.setLanguage(Locale("fa", "IR")) ?: -2; ttsFa = r >= 0 } }
+        tts = t
+        onDispose { runCatching { t?.shutdown() }; runCatching { recorder.stop() }; runCatching { player?.release() } }
+    }
+    fun persist(t: ChatThread) { cur = t; threads = listOf(t) + threads.filter { it.id != t.id }; ChatStore.save(ctx, threads) }
+    fun client(): ChatClient? = vm.researchTokens.get()?.let { ChatClient(s.researchServer, it) }
+    LaunchedEffect(cur.msgs.size) { if (cur.msgs.isNotEmpty()) list.animateScrollToItem(cur.msgs.size - 1) }
+
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
+        scope.launch(Dispatchers.IO) { val p = uris.mapNotNull { ChatStore.importImage(ctx, it) }; withContext(Dispatchers.Main) { pendingImgs = (pendingImgs + p).take(4) } }
+    }
+    val camFile = remember { File(ctx.cacheDir, "share/cam.jpg").apply { parentFile?.mkdirs() } }
+    val camUri = remember { FileProvider.getUriForFile(ctx, ctx.packageName + ".files", camFile) }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok) scope.launch(Dispatchers.IO) { ChatStore.importImage(ctx, Uri.fromFile(camFile))?.let { p -> withContext(Dispatchers.Main) { pendingImgs = (pendingImgs + p).take(4) } } }
+    }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch(Dispatchers.IO) {
+            val type = ctx.contentResolver.getType(uri) ?: ""
+            if (type.startsWith("image/")) ChatStore.importImage(ctx, uri)?.let { p -> withContext(Dispatchers.Main) { pendingImgs = (pendingImgs + p).take(4) } }
+            else { val f = ChatStore.importFile(ctx, uri); withContext(Dispatchers.Main) { if (f != null) pendingFiles = (pendingFiles + f).take(3) else vm.toast("فایل خوانده نشد (حداکثر ۶ مگابایت).") } }
+        }
+    }
+
+    fun historyJson(t: ChatThread, files: List<ChatFile>): JsonArray {
+        val msgs = t.msgs.filter { !it.err && (it.content.isNotBlank() || it.images.isNotEmpty()) }.takeLast(20)
+        return buildJsonArray {
+            msgs.forEachIndexed { i, m ->
+                addJsonObject {
+                    put("role", m.role); put("content", m.content)
+                    if (m.role == "user" && i >= msgs.size - 4 && m.images.isNotEmpty()) putJsonArray("images") { m.images.mapNotNull { ChatStore.dataUrl(it) }.forEach { add(it) } }
+                    if (m.role == "user" && i == msgs.size - 1 && files.isNotEmpty()) putJsonArray("files") { files.forEach { f -> addJsonObject { put("name", f.name); put("mime", f.mime); put("data", f.b64) } } }
+                }
+            }
+        }
+    }
+
+    /** Sends one turn; returns the answer text (null on error). */
+    suspend fun send(textIn: String, voice: Boolean = false): String? {
+        val c = client() ?: run { vm.toast("اول با گوگل وارد شو."); return null }
+        val text = textIn.trim(); val imgs = pendingImgs; val files = pendingFiles
+        if (text.isEmpty() && imgs.isEmpty() && files.isEmpty()) return null
+        busy = true; input = ""; pendingImgs = emptyList(); pendingFiles = emptyList()
+        val title = if (cur.msgs.isEmpty()) (text.ifBlank { "عکس" }).take(32) else cur.title
+        var t = cur.copy(title = title, msgs = cur.msgs + ChatMsg("user", text, imgs, files.map { it.name }))
+        val idx = t.msgs.size
+        t = t.copy(msgs = t.msgs + ChatMsg("assistant", if (imgMode && !voice) "در حال ساخت طرح… 🎨" else "")); cur = t
+        var answer: ChatMsg
+        try {
+            if (imgMode && !voice) {
+                val body = buildJsonObject { put("prompt", text); put("mode", "tattoo"); imgs.firstOrNull()?.let { ChatStore.dataUrl(it) }?.let { put("image", it) } }
+                val r = c.post("image", body)
+                val path = r["image"]?.jsonPrimitive?.contentOrNull?.let { withContext(Dispatchers.IO) { ChatStore.saveDataUrl(ctx, it, "g") } }
+                answer = if (path != null) ChatMsg("assistant", if (imgs.isNotEmpty()) "طرح اصلاح‌شده آماده است ✨" else "طرح آماده است ✨", genImage = path, provider = r["provider"]?.jsonPrimitive?.contentOrNull)
+                         else ChatMsg("assistant", "⚠️ تصویر ساخته نشد.", err = true)
+            } else {
+                val body = buildJsonObject { put("messages", historyJson(t.copy(msgs = t.msgs.dropLast(1)), files)); put("voice", voice); if (webMode) put("web", true) }
+                var m = ChatMsg("assistant", ""); var lastUi = 0L
+                c.stream(body).collect { ev ->
+                    ev["p"]?.jsonPrimitive?.contentOrNull?.let { p -> m = m.copy(provider = p, sources = ev["s"]?.jsonArray?.mapNotNull { x -> val o = x.jsonObject; val u = o["url"]?.jsonPrimitive?.contentOrNull; if (u != null && (u.startsWith("https://") || u.startsWith("http://"))) ChatSource(u, o["title"]?.jsonPrimitive?.contentOrNull ?: u) else null } ?: emptyList()) }
+                    ev["d"]?.jsonPrimitive?.contentOrNull?.let { d -> m = m.copy(content = m.content + d) }
+                    if (ev["e"] != null) m = m.copy(content = m.content + "\n\n(پاسخ نیمه‌کاره ماند)")
+                    val now = System.currentTimeMillis()
+                    if (now - lastUi > 60) { lastUi = now; cur = cur.copy(msgs = cur.msgs.take(idx) + m) }
+                }
+                answer = if (m.content.isBlank()) m.copy(content = "⚠️ پاسخی نیامد.", err = true) else m
+            }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            answer = ChatMsg("assistant", "⚠️ " + (e.message ?: "خطا در ارتباط"), err = true)
+            if (e is ChatException && e.code == 401 && e.message?.contains("تأیید") != true) { /* token stays; user can re-login from research */ }
+        }
+        persist(cur.copy(msgs = cur.msgs.take(idx) + answer))
+        busy = false
+        return if (answer.err) null else answer.content
+    }
+
+    suspend fun transcribe(f: File): String {
+        val c = client() ?: return ""
+        val b64 = android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP)
+        return c.post("stt", buildJsonObject { put("audio", "data:audio/mp4;base64,$b64"); put("lang", "fa") })["text"]?.jsonPrimitive?.contentOrNull ?: ""
+    }
+    suspend fun speak(text: String) {
+        val plain = stripForSpeech(text); if (plain.isBlank()) return
+        val path = runCatching { client()?.post("tts", buildJsonObject { put("text", plain) })?.get("audio")?.jsonPrimitive?.contentOrNull?.let { withContext(Dispatchers.IO) { ChatStore.saveDataUrl(ctx, it, "tts") } } }.getOrNull()
+        if (path != null) {
+            suspendCancellableCoroutine { cont ->
+                val mp = MediaPlayer()
+                runCatching { mp.setDataSource(path); mp.setOnCompletionListener { it.release(); File(path).delete(); if (cont.isActive) cont.resume(Unit) }; mp.setOnErrorListener { _, _, _ -> if (cont.isActive) cont.resume(Unit); true }; mp.prepare(); mp.start(); player = mp }
+                    .onFailure { if (cont.isActive) cont.resume(Unit) }
+                cont.invokeOnCancellation { runCatching { mp.stop(); mp.release() } }
+            }
+            return
+        }
+        val t = tts ?: return
+        suspendCancellableCoroutine { cont ->
+            t.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                override fun onStart(id: String?) {}
+                override fun onDone(id: String?) { if (cont.isActive) cont.resume(Unit) }
+                @Deprecated("old") override fun onError(id: String?) { if (cont.isActive) cont.resume(Unit) }
+            })
+            if (t.speak(plain, TextToSpeech.QUEUE_FLUSH, null, "r") != TextToSpeech.SUCCESS && cont.isActive) cont.resume(Unit)
+            cont.invokeOnCancellation { t.stop() }
+        }
+    }
+    suspend fun listenOnce(): File? {
+        recorder.start(); val t0 = System.currentTimeMillis(); var last = 0L; var spoke = false
+        while (voiceOn) {
+            delay(100); val lv = recorder.level(); voiceLevel = (lv / 12000f).coerceIn(0f, 1f)
+            val now = System.currentTimeMillis()
+            if (lv > 2500) { spoke = true; last = now }
+            if ((spoke && now - last > 1400) || now - t0 > 25_000 || (!spoke && now - t0 > 9000)) break
+        }
+        voiceLevel = 0f
+        val f = recorder.stop()
+        return if (spoke) f else null
+    }
+    fun startVoice() {
+        voiceOn = true
+        job = scope.launch {
+            while (voiceOn && isActive) {
+                voiceState = "گوش می‌دم… 🎧"
+                val f = runCatching { listenOnce() }.getOrNull() ?: continue
+                voiceState = "دارم می‌فهمم…"
+                val heard = runCatching { transcribe(f) }.getOrDefault("")
+                if (heard.isBlank() || !voiceOn) continue
+                voiceState = "تو: $heard\n\nدارم فکر می‌کنم… 💭"
+                val ans = send(heard, voice = true) ?: continue
+                voiceState = ans.take(300)
+                speak(ans)
+            }
+        }
+    }
+    fun stopVoice() { voiceOn = false; job?.cancel(); runCatching { recorder.stop() }; runCatching { player?.release() }; tts?.stop() }
+
+    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (!ok) vm.toast("برای صحبت، اجازه میکروفون لازم است.") }
+    fun hasMic() = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().imePadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("💬 چت با هوش مصنوعی", fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
+                IconButton(onClick = { showThreads = true }) { Icon(Icons.Rounded.History, "گفتگوها") }
+                IconButton(onClick = { cur = ChatThread(System.currentTimeMillis(), "گفتگوی جدید", emptyList()) }) { Icon(Icons.Rounded.AddComment, "گفتگوی جدید") }
+            }
+            if (!paired) {
+                Card(Modifier.fillMaxWidth().padding(12.dp)) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("برای چت با هوش مصنوعی یک بار با حساب گوگل وارد شو (همان ورود بخش تحقیق).", lineHeight = 26.sp)
+                        Button(onClick = { openGoogleLogin(ctx, vm, s.researchServer) }, Modifier.padding(top = 10.dp).fillMaxWidth()) { Text("ورود با گوگل") }
+                    }
+                }
+            }
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (cur.msgs.isEmpty()) item {
+                    Column(Modifier.fillMaxWidth().padding(top = 30.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("سلام 👋 من رادارم", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Text("هر سؤالی داری بپرس، عکس یا اسکیچ تاتو بفرست، فایل بده،\nبا «🎨 طرح تاتو» طرح بساز و اصلاح کن،\nیا با «🎙️ مکالمه صوتی» حرف بزن.", lineHeight = 26.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                    }
+                }
+                itemsIndexed(cur.msgs) { _, m -> Bubble(m, ctx, vm) }
+            }
+            if (pendingImgs.isNotEmpty() || pendingFiles.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    pendingImgs.forEach { p -> AssistChip(onClick = { pendingImgs = pendingImgs - p }, label = { Text("🖼️ عکس ✕") }) }
+                    pendingFiles.forEach { f -> AssistChip(onClick = { pendingFiles = pendingFiles - f }, label = { Text("📄 " + f.name.take(18) + " ✕") }) }
+                }
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(selected = imgMode, onClick = { imgMode = !imgMode }, label = { Text("🎨 طرح تاتو بساز / اصلاح کن") })
+                FilterChip(selected = webMode, onClick = { webMode = !webMode }, label = { Text("🌐 جست‌وجوی وب") })
+                AssistChip(onClick = { if (!hasMic()) micPerm.launch(Manifest.permission.RECORD_AUDIO) else if (paired) startVoice() }, label = { Text("🎙️ مکالمه صوتی") })
+                AssistChip(onClick = { runCatching { takePhoto.launch(camUri) }.onFailure { vm.toast("دوربین در دسترس نیست.") } }, label = { Text("📷 دوربین") })
+            }
+            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.Bottom) {
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.AttachFile, "پیوست") }
+                    DropdownMenu(menu, { menu = false }) {
+                        DropdownMenuItem(text = { Text("عکس از گالری") }, onClick = { menu = false; pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
+                        DropdownMenuItem(text = { Text("عکس با دوربین") }, onClick = { menu = false; runCatching { takePhoto.launch(camUri) } })
+                        DropdownMenuItem(text = { Text("فایل (PDF، متن، Word…)") }, onClick = { menu = false; pickFile.launch(arrayOf("*/*")) })
+                    }
+                }
+                OutlinedTextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text(if (imgMode) "طرح رو توصیف کن (برای اصلاح، اسکیچ رو پیوست کن)…" else "هر چی می‌خوای بپرس…") }, maxLines = 5, shape = RoundedCornerShape(22.dp))
+                IconButton(onClick = {
+                    if (!hasMic()) { micPerm.launch(Manifest.permission.RECORD_AUDIO); return@IconButton }
+                    if (!recording) { runCatching { recorder.start(); recording = true }.onFailure { vm.toast("میکروفون در دسترس نیست.") } }
+                    else { recording = false; val f = recorder.stop(); if (f != null) scope.launch { val t = runCatching { transcribe(f) }.getOrElse { vm.toast(it.message ?: "تبدیل صدا ناموفق بود"); "" }; if (t.isNotBlank()) input = (input + " " + t).trim() } }
+                }) { Icon(if (recording) Icons.Rounded.Stop else Icons.Rounded.Mic, "صدا", tint = if (recording) Pink else LocalContentColor.current) }
+                FilledIconButton(onClick = { scope.launch { send(input) } }, enabled = !busy && paired) {
+                    if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Icon(Icons.Rounded.Send, "ارسال")
+                }
+            }
+        }
+        if (voiceOn) {
+            val pulse = rememberInfiniteTransition(label = "p").animateFloat(0.95f, 1.08f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "s")
+            Column(Modifier.fillMaxSize().background(Color(0xF20B1026)).clickable(enabled = false) {}, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Box(Modifier.size(160.dp).scale(pulse.value + voiceLevel * 0.35f).clip(CircleShape).background(Brush.radialGradient(listOf(Color(0xFF9B84FF), Accent))))
+                Text(voiceState, color = Color.White, fontSize = 17.sp, lineHeight = 28.sp, maxLines = 8, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(24.dp))
+                Button(onClick = { stopVoice() }, colors = ButtonDefaults.buttonColors(containerColor = Pink)) { Text("پایان مکالمه") }
+                if (!ttsFa) Text("(صدای جواب از سرور پخش می‌شود)", color = Color(0xFF9A9CC8), fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+            }
+        }
+    }
+    if (showThreads) {
+        ModalBottomSheet(onDismissRequest = { showThreads = false }) {
+            Text("گفتگوهای قبلی", fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp))
+            if (threads.isEmpty()) Text("هنوز گفتگویی نیست.", Modifier.padding(16.dp))
+            LazyColumn(Modifier.heightIn(max = 480.dp)) {
+                itemsIndexed(threads) { _, t ->
+                    Row(Modifier.fillMaxWidth().clickable { cur = t; showThreads = false }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(t.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        IconButton(onClick = { threads = threads.filter { it.id != t.id }; ChatStore.save(ctx, threads); if (cur.id == t.id) cur = ChatThread(System.currentTimeMillis(), "گفتگوی جدید", emptyList()) }) { Icon(Icons.Rounded.DeleteOutline, "حذف") }
+                    }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun Bubble(m: ChatMsg, ctx: Context, vm: RadarViewModel) {
+    val user = m.role == "user"
+    val uri = LocalUriHandler.current
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (user) Arrangement.Start else Arrangement.End) {
+        Surface(
+            color = if (user) Accent else MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = if (user) Color.White else MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(18.dp), modifier = Modifier.widthIn(max = 320.dp)
+        ) {
+            Column(Modifier.padding(horizontal = 13.dp, vertical = 9.dp)) {
+                if (m.content.isNotEmpty() || !user) Text(if (user) AnnotatedString(m.content) else mdText(m.content.ifEmpty { "…" }), lineHeight = 25.sp)
+                m.images.forEach { p -> loadBmp(p)?.let { Image(it, null, Modifier.padding(top = 6.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.FillWidth) } }
+                m.fileNames.forEach { Text("📄 $it", fontSize = 12.sp) }
+                m.genImage?.let { p ->
+                    loadBmp(p)?.let { Image(it, null, Modifier.padding(top = 6.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.FillWidth) }
+                    TextButton(onClick = { vm.toast(if (saveToGallery(ctx, p)) "در گالری (Pictures/RADAR) ذخیره شد ✅" else "ذخیره در گالری روی این گوشی ممکن نشد.") }) { Text("⬇️ ذخیره در گالری") }
+                }
+                m.sources.forEachIndexed { i, src -> Text("[${i + 1}] " + src.title, fontSize = 12.sp, color = Color(0xFFA99BFF), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { runCatching { uri.openUri(src.url) } }.padding(top = 3.dp)) }
+                m.provider?.let { Text("⚡ $it", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)) }
+            }
+        }
+    }
+}

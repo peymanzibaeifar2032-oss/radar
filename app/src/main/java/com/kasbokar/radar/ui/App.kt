@@ -33,6 +33,7 @@ data class Tab(val route: String, val label: String, val icon: ImageVector, val 
 
 val TABS = listOf(
     Tab("home", "خانه", Icons.Rounded.SpaceDashboard, Icons.Rounded.SpaceDashboard),
+    Tab("chat", "چت", Icons.Rounded.Forum, Icons.Rounded.Forum),
     Tab("projects", "پروژه‌ها", Icons.Rounded.RocketLaunch, Icons.Rounded.RocketLaunch),
     Tab("radar", "رادار فرصت‌ها", Icons.Rounded.Radar, Icons.Rounded.Radar),
     Tab("researchAll", "تحقیق", Icons.Rounded.TravelExplore, Icons.Rounded.TravelExplore),
@@ -178,6 +179,7 @@ fun RadarNavHost(nav: NavHostController, vm: RadarViewModel) {
     val exit = fadeOut(tween(160))
     NavHost(nav, startDestination = "home", enterTransition = { enter }, exitTransition = { exit }, popEnterTransition = { fadeIn(tween(200)) }, popExitTransition = { fadeOut(tween(160)) + slideOutHorizontally(tween(220)) { -it / 12 } }) {
         composable("home") { HomeScreen(vm, nav) }
+        composable("chat") { ChatScreen(vm, nav) }
         composable("projects") { ProjectsScreen(vm, nav) }
         composable("radar") { RadarScreen(vm, nav) }
         composable("memory") { MemoryScreen(vm, nav) }
