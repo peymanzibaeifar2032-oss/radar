@@ -199,7 +199,7 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
         var answer: ChatMsg
         try {
             if (imgMode && !voice) {
-                val body = buildJsonObject { put("prompt", text); put("mode", "tattoo"); imgs.firstOrNull()?.let { ChatStore.dataUrl(it) }?.let { put("image", it) } }
+                val body = buildJsonObject { put("prompt", text); put("mode", "tattoo"); if (imgs.isNotEmpty()) putJsonArray("images") { imgs.mapNotNull { ChatStore.dataUrl(it) }.forEach { add(it) } } }
                 val r = c.post("image", body)
                 val path = r["image"]?.jsonPrimitive?.contentOrNull?.let { withContext(Dispatchers.IO) { ChatStore.saveDataUrl(ctx, it, "g") } }
                 answer = if (path != null) ChatMsg("assistant", if (imgs.isNotEmpty()) "طرح اصلاح‌شده آماده است ✨" else "طرح آماده است ✨", genImage = path, provider = r["provider"]?.jsonPrimitive?.contentOrNull)
@@ -338,8 +338,13 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
                 itemsIndexed(cur.msgs) { _, m -> Bubble(m, ctx, vm) }
             }
             if (pendingImgs.isNotEmpty() || pendingFiles.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    pendingImgs.forEach { p -> AssistChip(onClick = { pendingImgs = pendingImgs - p }, label = { Text("🖼️ عکس ✕") }) }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    pendingImgs.forEach { p ->
+                        Box(Modifier.size(76.dp)) {
+                            loadBmp(p)?.let { Image(it, null, Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop) }
+                            Box(Modifier.align(Alignment.TopEnd).padding(2.dp).size(24.dp).clip(CircleShape).background(Color(0xCC000000)).clickable { pendingImgs = pendingImgs - p }, contentAlignment = Alignment.Center) { Text("✕", color = Color.White, fontSize = 12.sp) }
+                        }
+                    }
                     pendingFiles.forEach { f -> AssistChip(onClick = { pendingFiles = pendingFiles - f }, label = { Text("📄 " + f.name.take(18) + " ✕") }) }
                 }
             }
@@ -359,7 +364,7 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
                         DropdownMenuItem(text = { Text("فایل (PDF، متن، Word…)") }, onClick = { menu = false; pickFile.launch(arrayOf("*/*")) })
                     }
                 }
-                OutlinedTextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text(if (imgMode) "طرح رو توصیف کن (برای اصلاح، اسکیچ رو پیوست کن)…" else "هر چی می‌خوای بپرس…") }, maxLines = 5, shape = RoundedCornerShape(22.dp))
+                OutlinedTextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text(if (imgMode) "طرح رو توصیف کن (برای اصلاح، اسکیچ رو پیوست کن)…" else if (pendingImgs.isNotEmpty() || pendingFiles.isNotEmpty()) "توضیح یا سؤالت درباره‌ی پیوست‌ها…" else "هر چی می‌خوای بپرس…") }, maxLines = 5, shape = RoundedCornerShape(22.dp))
                 IconButton(onClick = {
                     if (!hasMic()) { micPerm.launch(Manifest.permission.RECORD_AUDIO); return@IconButton }
                     if (!recording) { runCatching { recorder.start(); recording = true }.onFailure { vm.toast("میکروفون در دسترس نیست.") } }
