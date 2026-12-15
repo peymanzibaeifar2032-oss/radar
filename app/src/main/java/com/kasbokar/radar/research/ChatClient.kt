@@ -65,6 +65,25 @@ object ChatStore {
         if (bytes.size > 6_000_000) throw ChatException("فایل بزرگ‌تر از ۶ مگابایت است.", 413)
         ChatFile(name, cr.getType(uri) ?: "application/octet-stream", Base64.encodeToString(bytes, Base64.NO_WRAP))
     }.getOrNull()
+    /** Grayscale pixels (max side 1000) for the server-side stencil: Triple(width, height, base64 bytes). */
+    fun grayPayload(path: String): Triple<Int, Int, String>? = runCatching {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, o)
+        var sm = 1; while (maxOf(o.outWidth, o.outHeight) / (sm * 2) >= 1000) sm *= 2
+        val bmp = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sm }) ?: return null
+        val k = minOf(1f, 1000f / maxOf(bmp.width, bmp.height))
+        val sc = if (k < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt().coerceAtLeast(32), (bmp.height * k).toInt().coerceAtLeast(32), true) else bmp
+        val w = sc.width; val h = sc.height
+        val px = IntArray(w * h); sc.getPixels(px, 0, w, 0, 0, w, h)
+        val g = ByteArray(w * h)
+        for (i in px.indices) {
+            val p = px[i]; val a = (p ushr 24) and 255
+            var r = (p shr 16) and 255; var gg = (p shr 8) and 255; var b = p and 255
+            if (a < 255) { r = (r * a + 255 * (255 - a)) / 255; gg = (gg * a + 255 * (255 - a)) / 255; b = (b * a + 255 * (255 - a)) / 255 }
+            g[i] = ((r * 299 + gg * 587 + b * 114) / 1000).toByte()
+        }
+        Triple(w, h, Base64.encodeToString(g, Base64.NO_WRAP))
+    }.getOrNull()
     fun dataUrl(path: String): String? = runCatching {
         val b = File(path).readBytes(); val mime = if (path.endsWith(".png")) "image/png" else "image/jpeg"
         "data:$mime;base64," + Base64.encodeToString(b, Base64.NO_WRAP)
