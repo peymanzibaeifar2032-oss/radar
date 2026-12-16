@@ -122,6 +122,12 @@ private fun saveToGallery(ctx: Context, path: String): Boolean = runCatching {
 
 val STENCIL_RE = Regex("اسکیچ|اسکچ|استنسیل|استنسل|خط[\\s‌]?کشی|لاین[\\s‌]?آرت|طرح خطی|تریس|stencil|sketch|outline|line[\\s-]?art|trace", RegexOption.IGNORE_CASE)
 val GEN_RE = Regex("(بساز|بکش|طراحی کن|طراحی بکن|draw|generate).{0,30}(طرح|تاتو|تصویر|عکس|لوگو|نقاشی)|(طرح|تاتو|تصویر|لوگو|نقاشی).{0,30}(بساز|بکش|طراحی کن|draw|generate)", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+/** Prompt inside a fake tool call a model may print instead of an image ({"action":"dalle.text2im","action_input":"{\"prompt\":...}"}). */
+fun toolPrompt(t: String): String? {
+    if (!Regex("action_input|text2im|dall-?e|\"action\"\\s*:", RegexOption.IGNORE_CASE).containsMatchIn(t)) return null
+    val m = Regex("prompt\\\\*\"\\s*:\\s*\\\\*\"([\\s\\S]*?)\\\\*\"\\s*[,}\\n]", RegexOption.IGNORE_CASE).find(t) ?: return null
+    return m.groupValues[1].replace(Regex("\\\\+n"), " ").replace(Regex("\\\\+"), "").replace(Regex("\\s+"), " ").trim().take(1500).ifBlank { null }
+}
 const val NET_ERR = "⚠️ اینترنت قطع شد؛ دوباره امتحان کن"
 const val NET_RETRY = "\u0000net"
 const val STENCIL_SLOW = "ساخت استنسیل طول کشید؛ دوباره امتحان کن."
@@ -149,6 +155,7 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
     var showThreads by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
     var voiceOn by remember { mutableStateOf(false) }
+    var voiceImg by remember { mutableStateOf<String?>(null) }
     var voiceState by remember { mutableStateOf("") }
     var voiceLevel by remember { mutableFloatStateOf(0f) }
     val recorder = remember { Recorder(ctx) }
@@ -234,8 +241,8 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
                 answer = if (path != null) ChatMsg("assistant", if (imgs.isNotEmpty()) "طرح اصلاح‌شده آماده است ✨" else "طرح آماده است ✨", genImage = path, provider = r["provider"]?.jsonPrimitive?.contentOrNull)
                          else ChatMsg("assistant", "⚠️ تصویر ساخته نشد.", err = true)
             } else {
-                val body = buildJsonObject { put("messages", historyJson(t.copy(msgs = t.msgs.dropLast(1)), files)); put("voice", voice); if (webMode) put("web", true) }
-                var m = ChatMsg("assistant", ""); var lastUi = 0L; var spoken = 0; var streamErr: Exception? = null
+                val body = buildJsonObject { put("messages", historyJson(t.copy(msgs = t.msgs.dropLast(1)), files)); put("voice", voice); if (webMode) put("web", true); putJsonArray("caps") { add("gen") } }
+                var m = ChatMsg("assistant", ""); var gen: Triple<String, String, String?>? = null; var lastUi = 0L; var spoken = 0; var streamErr: Exception? = null
                 fun emitSentences(final: Boolean) {
                     val cb = onSentence ?: return
                     while (spoken < m.content.length) {
@@ -250,6 +257,7 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
                     withTimeout(90_000) {
                         c.stream(body).collect { ev ->
                             ev["p"]?.jsonPrimitive?.contentOrNull?.let { p -> m = m.copy(provider = p, sources = metaOf(ev, "s")) }
+                            ev["gen"]?.jsonPrimitive?.contentOrNull?.let { g -> gen = Triple(g, ev["mode"]?.jsonPrimitive?.contentOrNull ?: "free", ev["say"]?.jsonPrimitive?.contentOrNull) }
                             ev["d"]?.jsonPrimitive?.contentOrNull?.let { d -> m = m.copy(content = m.content + d); emitSentences(false) }
                             if (ev["e"] != null) m = m.copy(content = m.content + "\n\n(پاسخ نیمه‌کاره ماند)")
                             val now = System.currentTimeMillis()
@@ -258,12 +266,25 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
                     }
                 } catch (e: TimeoutCancellationException) { streamErr = e } catch (e: CancellationException) { throw e } catch (e: Exception) { streamErr = e }
                 val hard = streamErr.let { it is ChatException && it.code in listOf(401, 413, 429) }
-                if (m.content.isBlank() && !hard) {
+                if (m.content.isBlank() && gen == null && !hard) {
                     try {
                         val r = withTimeout(60_000) { c.post("chat", JsonObject(body.toMutableMap().apply { put("stream", JsonPrimitive(false)) })) }
                         val txt = r["text"]?.jsonPrimitive?.contentOrNull
+                        r["gen"]?.jsonPrimitive?.contentOrNull?.let { g -> gen = Triple(g, r["mode"]?.jsonPrimitive?.contentOrNull ?: "free", r["say"]?.jsonPrimitive?.contentOrNull) }
                         if (!txt.isNullOrBlank()) m = m.copy(content = txt, provider = r["provider"]?.jsonPrimitive?.contentOrNull, sources = metaOf(r, "s"))
                     } catch (e: TimeoutCancellationException) { streamErr = streamErr ?: e } catch (e: CancellationException) { throw e } catch (e: Exception) { streamErr = streamErr ?: e }
+                }
+                if (gen == null) toolPrompt(m.content)?.let { gen = Triple(it, "free", null) }
+                val g = gen
+                if (g != null) {
+                    cur = cur.copy(msgs = cur.msgs.take(idx) + ChatMsg("assistant", "در حال ساخت تصویر… 🎨"))
+                    onSentence?.invoke(g.third ?: "تصویر را دارم می‌سازم.")
+                    val r = c.postHard("image", buildJsonObject { put("prompt", g.first); put("mode", if (g.second == "tattoo") "tattoo" else "free") }, 130_000, "ساخت تصویر طول کشید؛ دوباره امتحان کن.")
+                    val path = r["image"]?.jsonPrimitive?.contentOrNull?.let { withContext(Dispatchers.IO) { ChatStore.saveDataUrl(ctx, it, "g") } }
+                    if (path == null) throw ChatException("تصویر ساخته نشد؛ دوباره امتحان کن.", 0)
+                    onSentence?.invoke("تصویر آماده شد؛ روی صفحه ببینش.")
+                    m = ChatMsg("assistant", "تصویر آماده است ✨", genImage = path, provider = r["provider"]?.jsonPrimitive?.contentOrNull)
+                    spoken = m.content.length
                 }
                 if (m.content.isBlank()) { val se = streamErr; throw if (se is ChatException) se else ChatException("سرور دیر جواب داد؛ دوباره امتحان کن.", 0) }
                 emitSentences(true)
@@ -352,11 +373,12 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
                 voiceState = "دارم می‌فهمم…"
                 val heard = runCatching { transcribe(f) }.getOrDefault("")
                 if (heard.isBlank() || !voiceOn) continue
-                voiceState = "تو: $heard\n\nدارم فکر می‌کنم… 💭"
+                voiceState = "تو: $heard\n\nدارم فکر می‌کنم… 💭"; voiceImg = null
                 val q = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
                 val speaker = launch { for (sn in q) { runCatching { speak(sn) } } }
                 val ans = send(heard, voice = true) { sn -> q.trySend(sn); voiceState = sn.take(300) }
                 q.close()
+                voiceImg = cur.msgs.lastOrNull()?.genImage
                 if (ans == null) { speaker.cancel(); voiceState = cur.msgs.lastOrNull()?.content?.take(200) ?: "⚠️ خطا"; delay(2500); continue }
                 speaker.join()
             }
@@ -440,6 +462,7 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
             Column(Modifier.fillMaxSize().background(Color(0xF20B1026)).clickable(enabled = false) {}, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Box(Modifier.size(160.dp).scale(pulse.value + voiceLevel * 0.35f).clip(CircleShape).background(Brush.radialGradient(listOf(Color(0xFF9B84FF), Accent))))
                 Text(voiceState, color = Color.White, fontSize = 17.sp, lineHeight = 28.sp, maxLines = 8, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(24.dp))
+                voiceImg?.let { p -> loadBmp(p)?.let { Image(it, null, Modifier.padding(bottom = 16.dp).fillMaxWidth(0.8f).heightIn(max = 260.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Fit) } }
                 Button(onClick = { stopVoice() }, colors = ButtonDefaults.buttonColors(containerColor = Pink)) { Text("پایان مکالمه") }
                 if (!ttsFa) Text("(صدای جواب از سرور پخش می‌شود)", color = Color(0xFF9A9CC8), fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
             }
