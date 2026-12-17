@@ -57,6 +57,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import com.kasbokar.radar.research.*
 import com.kasbokar.radar.ui.RadarViewModel
+import com.kasbokar.radar.ui.VoiceSession
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import java.io.File
@@ -159,10 +160,10 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
     var voiceImg by remember { mutableStateOf<String?>(null) }
     var voiceState by remember { mutableStateOf("") }
     var voiceLevel by remember { mutableFloatStateOf(0f) }
-    // 1.7.8: mic mute toggle. muted = no new listening; finishNow = stop the current recording and send what was said.
+    // mic mute toggle (logic in ui/VoiceSession.kt): muted = the mic stays closed after the current turn
     var micMuted by remember { mutableStateOf(false) }
-    var finishNow by remember { mutableStateOf(false) }
-    var lastManual by remember { mutableStateOf(false) }
+    var voicePending by remember { mutableStateOf(false) }
+    var session by remember { mutableStateOf<VoiceSession<File>?>(null) }
     val recorder = remember { Recorder(ctx) }
     val list = rememberLazyListState()
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
@@ -357,57 +358,46 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
             cont.invokeOnCancellation { t.stop() }
         }
     }
-    suspend fun listenOnce(): File? {
+    /** One utterance: stops on silence or as soon as [stopNow] is true (mute tap); the file is finalized by MediaRecorder.stop(). */
+    suspend fun listenOnce(stopNow: () -> Boolean): File? {
         recorder.start(); val t0 = System.currentTimeMillis(); var last = 0L; var spoke = false
-        while (voiceOn && !finishNow) {
-            delay(100); val lv = recorder.level(); voiceLevel = (lv / 12000f).coerceIn(0f, 1f)
-            val now = System.currentTimeMillis()
-            if (lv > 2500) { spoke = true; last = now }
-            if ((spoke && now - last > 1400) || now - t0 > 25_000 || (!spoke && now - t0 > 9000)) break
-        }
-        voiceLevel = 0f
-        val manual = finishNow; finishNow = false
-        val f = recorder.stop()
-        // stopped by the mute button: keep what was said even if the silence detector hadn't marked speech yet
-        lastManual = manual
-        // 1.7.9: stopped by «قطع میکروفن» → always keep what was recorded up to the tap (never drop the question)
-        return if (spoke || (manual && f != null)) f else null
+        try {
+            while (!stopNow()) {
+                delay(100); val lv = recorder.level(); voiceLevel = (lv / 12000f).coerceIn(0f, 1f)
+                val now = System.currentTimeMillis()
+                if (lv > 2500) { spoke = true; last = now }
+                if ((spoke && now - last > 1400) || now - t0 > 25_000 || (!spoke && now - t0 > 9000)) break
+            }
+        } finally { voiceLevel = 0f }
+        val manual = stopNow()
+        val f = withContext(Dispatchers.IO) { recorder.stop() }
+        // stopped by «قطع میکروفن»: keep everything recorded up to the tap
+        return if (spoke || manual) f else null
     }
     fun startVoice() {
-        voiceOn = true; micMuted = false; finishNow = false
-        job = scope.launch {
-            while (voiceOn && isActive) {
-                if (micMuted) {
-                    voiceState = "میکروفن قطع است 🔇\nبرای صحبت دوباره «وصل میکروفن» را بزنید"
-                    while (voiceOn && micMuted && isActive) delay(100)
-                    if (!voiceOn) break
-                }
-                voiceState = "گوش می‌دم… 🎧"
-                lastManual = false
-                val f = runCatching { listenOnce() }.getOrNull()
-                val mt = { if (micMuted) " (میکروفن قطع است)" else "" }
-                if (f == null) { if (lastManual && voiceOn) { voiceState = "صدایی ضبط نشد؛ دوباره «وصل میکروفن» را بزن و بپرس."; delay(2500) }; continue }
-                voiceState = "دارم می‌فهمم…" + mt()
-                // one retry: a single network hiccup must not lose the question
-                val heard = runCatching { transcribe(f) }.recoverCatching { delay(700); transcribe(f) }.getOrDefault("")
-                if (!voiceOn) break
-                if (heard.isBlank()) { if (lastManual) { voiceState = "صدایت به متن تبدیل نشد؛ دوباره امتحان کن."; delay(2500) }; continue }
-                voiceState = "تو: $heard\n\nدارم فکر می‌کنم… 💭" + mt(); voiceImg = null
-                val q = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
-                val speaker = launch { for (sn in q) { runCatching { speak(sn) } } }
-                val ans = send(heard, voice = true) { sn -> q.trySend(sn); voiceState = sn.take(300) }
-                q.close()
+        voiceOn = true; micMuted = false; voicePending = false
+        // outer helpers captured before the object so its same-named members don't call themselves
+        val sttFn: suspend (File) -> String = { f -> transcribe(f) }
+        val speakFn: suspend (String) -> Unit = { t -> speak(t) }
+        val ses = VoiceSession(object : VoiceSession.Io<File> {
+            override suspend fun record(stopNow: () -> Boolean) = listenOnce(stopNow)
+            override suspend fun transcribe(audio: File) = sttFn(audio)
+            override suspend fun ask(text: String, onSentence: (String) -> Unit): String? {
+                voiceImg = null
+                val a = send(text, voice = true) { sn -> onSentence(sn) }
                 voiceImg = cur.msgs.lastOrNull()?.genImage
-                if (ans == null) { speaker.cancel(); voiceState = cur.msgs.lastOrNull()?.content?.take(200) ?: "⚠️ خطا"; delay(2500); continue }
-                speaker.join()
+                return a
             }
-        }
+            override fun askError() = cur.msgs.lastOrNull()?.content?.take(200)?.ifBlank { null } ?: "⚠️ جواب نیامد؛ دوباره امتحان کن."
+            override suspend fun speak(sentence: String) = speakFn(sentence)
+            override fun status(text: String) { voiceState = text; voicePending = session?.pending != null }
+            override fun mutedChanged(muted: Boolean) { micMuted = muted }
+        })
+        session = ses
+        job = scope.launch { ses.run(); voiceOn = false }
     }
-    fun toggleMic() {
-        if (!micMuted) { micMuted = true; if (recorder.active) finishNow = true }
-        else { micMuted = false; finishNow = false }
-    }
-    fun stopVoice() { voiceOn = false; micMuted = false; finishNow = false; job?.cancel(); runCatching { recorder.stop() }; runCatching { player?.release() }; tts?.stop() }
+    fun toggleMic() { session?.toggleMute() }
+    fun stopVoice() { session?.stop(); voiceOn = false; micMuted = false; job?.cancel(); runCatching { recorder.stop() }; runCatching { player?.release() }; tts?.stop() }
 
     val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (!ok) vm.toast("برای صحبت، اجازه میکروفون لازم است.") }
     fun hasMic() = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -486,7 +476,7 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
                 Box(Modifier.size(160.dp).scale(pulse.value + voiceLevel * 0.35f).clip(CircleShape).background(Brush.radialGradient(listOf(Color(0xFF9B84FF), Accent))))
                 Text(voiceState, color = Color.White, fontSize = 17.sp, lineHeight = 28.sp, maxLines = 8, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(24.dp))
                 voiceImg?.let { p -> loadBmp(p)?.let { Image(it, null, Modifier.padding(bottom = 16.dp).fillMaxWidth(0.8f).heightIn(max = 260.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Fit) } }
-                if (micMuted) Text("🔇 میکروفن قطع است", color = Color(0xFFFF8FB1), fontSize = 15.sp, modifier = Modifier.padding(bottom = 10.dp))
+                if (micMuted && voicePending) Button(onClick = { session?.retry() }, colors = ButtonDefaults.buttonColors(containerColor = Accent), modifier = Modifier.padding(bottom = 10.dp)) { Text("🔄 دوباره بفرست") }
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Button(onClick = { toggleMic() }, colors = ButtonDefaults.buttonColors(containerColor = if (micMuted) Color(0xFF3A3F6B) else Color(0xFF2E9E6B))) {
                         Icon(if (micMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic, null, tint = Color.White)
