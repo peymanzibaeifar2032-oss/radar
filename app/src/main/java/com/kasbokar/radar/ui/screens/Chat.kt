@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -158,6 +159,9 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
     var voiceImg by remember { mutableStateOf<String?>(null) }
     var voiceState by remember { mutableStateOf("") }
     var voiceLevel by remember { mutableFloatStateOf(0f) }
+    // 1.7.8: mic mute toggle. muted = no new listening; finishNow = stop the current recording and send what was said.
+    var micMuted by remember { mutableStateOf(false) }
+    var finishNow by remember { mutableStateOf(false) }
     val recorder = remember { Recorder(ctx) }
     val list = rememberLazyListState()
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
@@ -354,20 +358,27 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
     }
     suspend fun listenOnce(): File? {
         recorder.start(); val t0 = System.currentTimeMillis(); var last = 0L; var spoke = false
-        while (voiceOn) {
+        while (voiceOn && !finishNow) {
             delay(100); val lv = recorder.level(); voiceLevel = (lv / 12000f).coerceIn(0f, 1f)
             val now = System.currentTimeMillis()
             if (lv > 2500) { spoke = true; last = now }
             if ((spoke && now - last > 1400) || now - t0 > 25_000 || (!spoke && now - t0 > 9000)) break
         }
         voiceLevel = 0f
+        val manual = finishNow; finishNow = false
         val f = recorder.stop()
-        return if (spoke) f else null
+        // stopped by the mute button: keep what was said even if the silence detector hadn't marked speech yet
+        return if (spoke || (manual && f != null && System.currentTimeMillis() - t0 > 800)) f else null
     }
     fun startVoice() {
-        voiceOn = true
+        voiceOn = true; micMuted = false; finishNow = false
         job = scope.launch {
             while (voiceOn && isActive) {
+                if (micMuted) {
+                    voiceState = "میکروفن قطع است 🔇\nبرای صحبت دوباره «وصل میکروفن» را بزنید"
+                    while (voiceOn && micMuted && isActive) delay(100)
+                    if (!voiceOn) break
+                }
                 voiceState = "گوش می‌دم… 🎧"
                 val f = runCatching { listenOnce() }.getOrNull() ?: continue
                 voiceState = "دارم می‌فهمم…"
@@ -384,7 +395,11 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
             }
         }
     }
-    fun stopVoice() { voiceOn = false; job?.cancel(); runCatching { recorder.stop() }; runCatching { player?.release() }; tts?.stop() }
+    fun toggleMic() {
+        if (!micMuted) { micMuted = true; if (recorder.active) finishNow = true }
+        else { micMuted = false; finishNow = false }
+    }
+    fun stopVoice() { voiceOn = false; micMuted = false; finishNow = false; job?.cancel(); runCatching { recorder.stop() }; runCatching { player?.release() }; tts?.stop() }
 
     val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (!ok) vm.toast("برای صحبت، اجازه میکروفون لازم است.") }
     fun hasMic() = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -463,7 +478,15 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
                 Box(Modifier.size(160.dp).scale(pulse.value + voiceLevel * 0.35f).clip(CircleShape).background(Brush.radialGradient(listOf(Color(0xFF9B84FF), Accent))))
                 Text(voiceState, color = Color.White, fontSize = 17.sp, lineHeight = 28.sp, maxLines = 8, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(24.dp))
                 voiceImg?.let { p -> loadBmp(p)?.let { Image(it, null, Modifier.padding(bottom = 16.dp).fillMaxWidth(0.8f).heightIn(max = 260.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Fit) } }
-                Button(onClick = { stopVoice() }, colors = ButtonDefaults.buttonColors(containerColor = Pink)) { Text("پایان مکالمه") }
+                if (micMuted) Text("🔇 میکروفن قطع است", color = Color(0xFFFF8FB1), fontSize = 15.sp, modifier = Modifier.padding(bottom = 10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = { toggleMic() }, colors = ButtonDefaults.buttonColors(containerColor = if (micMuted) Color(0xFF3A3F6B) else Color(0xFF2E9E6B))) {
+                        Icon(if (micMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic, null, tint = Color.White)
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (micMuted) "وصل میکروفن" else "قطع میکروفن")
+                    }
+                    Button(onClick = { stopVoice() }, colors = ButtonDefaults.buttonColors(containerColor = Pink)) { Text("پایان مکالمه") }
+                }
                 if (!ttsFa) Text("(صدای جواب از سرور پخش می‌شود)", color = Color(0xFF9A9CC8), fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
             }
         }
@@ -496,7 +519,8 @@ private fun Bubble(m: ChatMsg, ctx: Context, vm: RadarViewModel, onRetry: (() ->
             shape = RoundedCornerShape(18.dp), modifier = Modifier.widthIn(max = 320.dp)
         ) {
             Column(Modifier.padding(horizontal = 13.dp, vertical = 9.dp)) {
-                if (m.content.isNotEmpty() || !user) Text(if (user) AnnotatedString(m.content) else mdText(m.content.ifEmpty { "…" }), lineHeight = 25.sp)
+                // 1.7.8: message text is selectable (long-press) and can be copied whole with «کپی»
+                if (m.content.isNotEmpty() || !user) SelectionContainer { Text(if (user) AnnotatedString(m.content) else mdText(m.content.ifEmpty { "…" }), lineHeight = 25.sp) }
                 m.images.forEach { p -> loadBmp(p)?.let { Image(it, null, Modifier.padding(top = 6.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.FillWidth) } }
                 m.fileNames.forEach { Text("📄 $it", fontSize = 12.sp) }
                 m.genImage?.let { p ->
@@ -505,6 +529,14 @@ private fun Bubble(m: ChatMsg, ctx: Context, vm: RadarViewModel, onRetry: (() ->
                 }
                 m.sources.forEachIndexed { i, src -> Text("[${i + 1}] " + src.title, fontSize = 12.sp, color = Color(0xFFA99BFF), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { runCatching { uri.openUri(src.url) } }.padding(top = 3.dp)) }
                 if (onRetry != null) TextButton(onClick = onRetry) { Text("🔄 دوباره امتحان کن") }
+                if (m.content.isNotBlank() && m.content != "…") TextButton(onClick = {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    runCatching { cm.setPrimaryClip(android.content.ClipData.newPlainText("RADAR", m.content)) }
+                        .onSuccess { vm.toast("کپی شد ✅") }.onFailure { vm.toast("کپی نشد") }
+                }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp), modifier = Modifier.height(30.dp)) {
+                    Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp)); Text("کپی", fontSize = 12.sp)
+                }
                 m.provider?.takeIf { it != "netfail" }?.let { Text("⚡ $it", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)) }
             }
         }
