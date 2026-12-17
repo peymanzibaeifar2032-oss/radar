@@ -162,6 +162,7 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
     // 1.7.8: mic mute toggle. muted = no new listening; finishNow = stop the current recording and send what was said.
     var micMuted by remember { mutableStateOf(false) }
     var finishNow by remember { mutableStateOf(false) }
+    var lastManual by remember { mutableStateOf(false) }
     val recorder = remember { Recorder(ctx) }
     val list = rememberLazyListState()
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
@@ -368,7 +369,9 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
         val manual = finishNow; finishNow = false
         val f = recorder.stop()
         // stopped by the mute button: keep what was said even if the silence detector hadn't marked speech yet
-        return if (spoke || (manual && f != null && System.currentTimeMillis() - t0 > 800)) f else null
+        lastManual = manual
+        // 1.7.9: stopped by «قطع میکروفن» → always keep what was recorded up to the tap (never drop the question)
+        return if (spoke || (manual && f != null)) f else null
     }
     fun startVoice() {
         voiceOn = true; micMuted = false; finishNow = false
@@ -380,11 +383,16 @@ fun ChatScreen(vm: RadarViewModel, nav: NavHostController) {
                     if (!voiceOn) break
                 }
                 voiceState = "گوش می‌دم… 🎧"
-                val f = runCatching { listenOnce() }.getOrNull() ?: continue
-                voiceState = "دارم می‌فهمم…"
-                val heard = runCatching { transcribe(f) }.getOrDefault("")
-                if (heard.isBlank() || !voiceOn) continue
-                voiceState = "تو: $heard\n\nدارم فکر می‌کنم… 💭"; voiceImg = null
+                lastManual = false
+                val f = runCatching { listenOnce() }.getOrNull()
+                val mt = { if (micMuted) " (میکروفن قطع است)" else "" }
+                if (f == null) { if (lastManual && voiceOn) { voiceState = "صدایی ضبط نشد؛ دوباره «وصل میکروفن» را بزن و بپرس."; delay(2500) }; continue }
+                voiceState = "دارم می‌فهمم…" + mt()
+                // one retry: a single network hiccup must not lose the question
+                val heard = runCatching { transcribe(f) }.recoverCatching { delay(700); transcribe(f) }.getOrDefault("")
+                if (!voiceOn) break
+                if (heard.isBlank()) { if (lastManual) { voiceState = "صدایت به متن تبدیل نشد؛ دوباره امتحان کن."; delay(2500) }; continue }
+                voiceState = "تو: $heard\n\nدارم فکر می‌کنم… 💭" + mt(); voiceImg = null
                 val q = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
                 val speaker = launch { for (sn in q) { runCatching { speak(sn) } } }
                 val ans = send(heard, voice = true) { sn -> q.trySend(sn); voiceState = sn.take(300) }

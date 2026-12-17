@@ -21,8 +21,8 @@ android {
         applicationId = "com.kasbokar.radar"
         minSdk = 26
         targetSdk = 34
-        versionCode = 21
-        versionName = "1.7.8"
+        versionCode = 22
+        versionName = "1.7.9"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
     }
