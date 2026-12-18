@@ -181,7 +181,7 @@ fun RadarNavHost(nav: NavHostController, vm: RadarViewModel) {
         composable("home") { HomeScreen(vm, nav) }
         composable("chat") { ChatScreen(vm, nav) }
         composable("projects") { ProjectsScreen(vm, nav) }
-        composable("radar") { RadarScreen(vm, nav) }
+        composable("radar") { RadarHubScreen(vm, nav) }
         composable("memory") { MemoryScreen(vm, nav) }
         composable("more") { MoreScreen(vm, nav) }
         composable("search") { SearchScreen(vm, nav) }
